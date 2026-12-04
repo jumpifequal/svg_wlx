@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <mutex>
 #include <wchar.h>
 
 #pragma comment(lib, "advapi32.lib")
@@ -43,38 +44,71 @@ static bool settings_path(WCHAR (&path)[MAX_PATH])
 
 enum class ColorTheme : UINT { Windows, Light, Dark, TotalCommander };
 
-static bool checkerboard_enabled()
+struct DisplaySettings
 {
-    static const bool enabled = []
-    {
-        WCHAR path[MAX_PATH];
-        return !settings_path(path) || GetPrivateProfileIntW(L"Display", L"Checkerboard", 1, path) != 0;
-    }();
-    return enabled;
-}
+    ColorTheme theme = ColorTheme::Windows;
+    bool checkerboard = true;
+};
 
-static ColorTheme load_color_theme()
+static constexpr PCWSTR THEME_LABELS[] = {
+    L"Follow Windows", L"Always light", L"Always dark", L"Follow Total Commander"
+};
+
+static DisplaySettings load_display_settings()
 {
+    DisplaySettings result;
     WCHAR path[MAX_PATH];
+    if (!settings_path(path))
+    {
+        return result;
+    }
+
+    result.checkerboard = GetPrivateProfileIntW(L"Display", L"Checkerboard", 1, path) != 0;
     WCHAR value[4];
-    if (settings_path(path)
-        && GetPrivateProfileStringW(L"Display", L"colorTheme", L"0", value, _countof(value), path) == 1
+    if (GetPrivateProfileStringW(L"Display", L"colorTheme", L"0", value, _countof(value), path) == 1
         && value[0] >= L'0' && value[0] <= L'3')
     {
-        return static_cast<ColorTheme>(value[0] - L'0');
+        result.theme = static_cast<ColorTheme>(value[0] - L'0');
     }
-    return ColorTheme::Windows;
+    return result;
 }
 
-static std::atomic<ColorTheme>& color_theme()
+static std::atomic<DisplaySettings>& display_settings()
 {
-    static std::atomic<ColorTheme> theme{load_color_theme()};
-    return theme;
+    static std::atomic<DisplaySettings> settings{load_display_settings()};
+    return settings;
 }
 
-static bool use_dark_colors(bool tc_dark)
+static bool save_display_settings(DisplaySettings settings)
 {
-    switch (color_theme().load())
+    static std::mutex write_mutex;
+    std::lock_guard<std::mutex> lock(write_mutex);
+
+    WCHAR path[MAX_PATH];
+    if (!settings_path(path))
+    {
+        return false;
+    }
+    WCHAR previous_theme[32];
+    auto had_theme = GetPrivateProfileStringW(L"Display", L"colorTheme", nullptr,
+        previous_theme, _countof(previous_theme), path) != 0;
+    WCHAR theme[] = { static_cast<WCHAR>(L'0' + static_cast<UINT>(settings.theme)), L'\0' };
+    if (!WritePrivateProfileStringW(L"Display", L"colorTheme", theme, path))
+    {
+        return false;
+    }
+    if (!WritePrivateProfileStringW(L"Display", L"Checkerboard", settings.checkerboard ? L"1" : L"0", path))
+    {
+        WritePrivateProfileStringW(L"Display", L"colorTheme", had_theme ? previous_theme : nullptr, path);
+        return false;
+    }
+    display_settings().store(settings);
+    return true;
+}
+
+static bool use_dark_colors(ColorTheme theme, bool tc_dark)
+{
+    switch (theme)
     {
     case ColorTheme::Light: return false;
     case ColorTheme::Dark: return true;
@@ -178,6 +212,7 @@ struct SvgCtxt
                             // double-click / an explicit zoom step clears this.
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
+    bool    checkerboard;
     WCHAR   fname[MAX_PATH];
 };
 
@@ -251,7 +286,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         viewer_colors(ctxt->dark).background,
         ctxt->width,
         ctxt->height,
-        checkerboard_enabled(),
+        ctxt->checkerboard,
         !ctxt->natural_size,
         ctxt->dark
         );
@@ -260,12 +295,14 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     clamp_pan(ctxt, cx, cy);
 }
 
-static void refresh_color_theme(SvgCtxt* ctxt, HWND hwnd)
+static void refresh_display_settings(SvgCtxt* ctxt, HWND hwnd)
 {
-    auto dark = use_dark_colors(ctxt->tc_dark);
-    if (ctxt->dark != dark)
+    const auto settings = display_settings().load();
+    auto dark = use_dark_colors(settings.theme, ctxt->tc_dark);
+    if (ctxt->dark != dark || ctxt->checkerboard != settings.checkerboard)
     {
         ctxt->dark = dark;
+        ctxt->checkerboard = settings.checkerboard;
         if (ctxt->bitmap)
         {
             render_for_client(ctxt, hwnd, true);
@@ -356,13 +393,70 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
     }
 }
 
+static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM)
+{
+    if (msg == WM_INITDIALOG)
+    {
+        const auto settings = display_settings().load();
+        for (auto label : THEME_LABELS)
+        {
+            SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
+        }
+        SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_SETCURSEL, static_cast<WPARAM>(settings.theme), 0);
+        CheckDlgButton(dialog, IDC_CHECKERBOARD, settings.checkerboard ? BST_CHECKED : BST_UNCHECKED);
+        return TRUE;
+    }
+    if (msg == WM_COMMAND)
+    {
+        switch (LOWORD(wp))
+        {
+        case IDOK:
+        {
+            auto selected = SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_GETCURSEL, 0, 0);
+            if (selected < 0 || selected >= static_cast<LRESULT>(_countof(THEME_LABELS)))
+            {
+                return TRUE;
+            }
+            DisplaySettings settings{ static_cast<ColorTheme>(selected),
+                IsDlgButtonChecked(dialog, IDC_CHECKERBOARD) == BST_CHECKED };
+            if (!save_display_settings(settings))
+            {
+                MessageBoxW(dialog, L"Could not save your settings to svg_wlx.ini.",
+                    L"SVG Viewer Settings", MB_OK | MB_ICONERROR);
+                return TRUE;
+            }
+            EndDialog(dialog, IDOK);
+            return TRUE;
+        }
+        case IDCANCEL:
+            EndDialog(dialog, IDCANCEL);
+            return TRUE;
+        }
+    }
+    return FALSE;
+}
+
+static void show_settings(HWND hwnd)
+{
+    auto owner = GetAncestor(hwnd, GA_ROOT);
+    auto result = DialogBoxParamW(hinst(), MAKEINTRESOURCEW(IDD_VIEWER_SETTINGS), owner, settings_dialog, 0);
+    if (result == IDOK)
+    {
+        if (auto* ctxt = get_ctxt(hwnd))
+        {
+            refresh_display_settings(ctxt, hwnd);
+        }
+    }
+    else if (result == -1)
+    {
+        MessageBoxW(owner, L"Could not open the settings dialog.", L"SVG Viewer Settings", MB_OK | MB_ICONERROR);
+    }
+}
+
 static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
     const UINT save_command = 1;
-    const UINT first_theme_command = 2;
-    static const PCWSTR labels[] = { L"Follow &Windows", L"Always &light",
-        L"Always &dark", L"Follow &Total Commander" };
-
+    const UINT settings_command = 2;
     auto menu = CreatePopupMenu();
     if (!menu)
     {
@@ -370,24 +464,10 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     }
 
     AppendMenuW(menu, MF_STRING | (ctxt->bitmap ? MF_ENABLED : MF_GRAYED),
-        save_command, L"&Save Image As...");
-    if (auto themes = CreatePopupMenu())
-    {
-        auto current = static_cast<UINT>(color_theme().load());
-        for (UINT i = 0; i < _countof(labels); ++i)
-        {
-            AppendMenuW(themes, MF_STRING, first_theme_command + i, labels[i]);
-        }
-        CheckMenuRadioItem(themes, first_theme_command,
-            first_theme_command + _countof(labels) - 1, first_theme_command + current, MF_BYCOMMAND);
-        if (!AppendMenuW(menu, MF_POPUP, reinterpret_cast<UINT_PTR>(themes), L"Color T&heme"))
-        {
-            DestroyMenu(themes);
-        }
-    }
-
-    auto command = static_cast<UINT>(TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
-        pt.x, pt.y, 0, hwnd, nullptr));
+        save_command, L"Save &Image As...");
+    AppendMenuW(menu, MF_STRING, settings_command, L"&Settings...");
+    auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+        pt.x, pt.y, 0, hwnd, nullptr);
     DestroyMenu(menu);
 
     // The popup runs a modal loop, so look up the window state again.
@@ -400,58 +480,43 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     {
         save_image(ctxt, hwnd);
     }
-    if (command >= first_theme_command && command < first_theme_command + _countof(labels))
+    else if (command == settings_command)
     {
-        auto index = command - first_theme_command;
-        color_theme().store(static_cast<ColorTheme>(index));
-        refresh_color_theme(ctxt, hwnd);
-        WCHAR path[MAX_PATH];
-        WCHAR value[] = { static_cast<WCHAR>(L'0' + index), L'\0' };
-        if (!settings_path(path) || !WritePrivateProfileStringW(L"Display", L"colorTheme", value, path))
-        {
-            MessageBoxW(GetAncestor(hwnd, GA_ROOT),
-                L"The theme applies for this session. Could not save it to svg_wlx.ini.",
-                L"Color Theme", MB_OK | MB_ICONWARNING);
-        }
+        show_settings(hwnd);
     }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
-// Small always-visible on-screen toolbar (zoom in / zoom out / fit / save),
+// Small on-screen toolbar (zoom in / zoom out / fit / save / settings),
 // top-right corner, for mouse-only use alongside the wheel/keyboard/drag
 // controls.
 static const LONG TOOLBAR_BTN_SIZE   = 28;
 static const LONG TOOLBAR_BTN_GAP    = 4;
 static const LONG TOOLBAR_BTN_MARGIN = 8;
 
-static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out, RECT& r_fit, RECT& r_save)
+static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out,
+    RECT& r_fit, RECT& r_save, RECT& r_settings)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
 
-    r_save.top = TOOLBAR_BTN_MARGIN;
-    r_save.bottom = TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE;
-    r_save.right = rc.right - TOOLBAR_BTN_MARGIN;
-    r_save.left = r_save.right - TOOLBAR_BTN_SIZE;
+    auto right = rc.right - TOOLBAR_BTN_MARGIN;
+    r_settings = { right - TOOLBAR_BTN_SIZE, TOOLBAR_BTN_MARGIN,
+        right, TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE };
 
-    r_fit.top = r_save.top;
-    r_fit.bottom = r_save.bottom;
-    r_fit.right = r_save.left - TOOLBAR_BTN_GAP;
-    r_fit.left = r_fit.right - TOOLBAR_BTN_SIZE;
-
-    r_zoom_out.top = r_fit.top;
-    r_zoom_out.bottom = r_fit.bottom;
-    r_zoom_out.right = r_fit.left - TOOLBAR_BTN_GAP;
-    r_zoom_out.left = r_zoom_out.right - TOOLBAR_BTN_SIZE;
-
-    r_zoom_in.top = r_fit.top;
-    r_zoom_in.bottom = r_fit.bottom;
-    r_zoom_in.right = r_zoom_out.left - TOOLBAR_BTN_GAP;
-    r_zoom_in.left = r_zoom_in.right - TOOLBAR_BTN_SIZE;
+    const LONG step = TOOLBAR_BTN_SIZE + TOOLBAR_BTN_GAP;
+    r_save = r_settings;
+    OffsetRect(&r_save, -step, 0);
+    r_fit = r_settings;
+    OffsetRect(&r_fit, -2 * step, 0);
+    r_zoom_out = r_settings;
+    OffsetRect(&r_zoom_out, -3 * step, 0);
+    r_zoom_in = r_settings;
+    OffsetRect(&r_zoom_in, -4 * step, 0);
 }
 
-enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_SAVE };
+enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_SAVE, ICON_SETTINGS };
 
 static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const ViewerColors& colors)
 {
@@ -499,6 +564,24 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const 
         LineTo(hdc, x - 8, y + 8);
         LineTo(hdc, x + 8, y + 8);
         LineTo(hdc, x + 8, y + 3);
+    }
+    else if (icon == ICON_SETTINGS)
+    {
+        auto x = (r.left + r.right) / 2;
+        auto y = (r.top + r.bottom) / 2;
+        POINT outline[] = {
+            {-2, -9}, {2, -9}, {3, -6}, {5, -5}, {8, -6}, {9, -3},
+            {7, 0}, {9, 3}, {8, 6}, {5, 5}, {3, 6}, {2, 9},
+            {-2, 9}, {-3, 6}, {-5, 5}, {-8, 6}, {-9, 3}, {-7, 0},
+            {-9, -3}, {-8, -6}, {-5, -5}, {-3, -6}
+        };
+        for (auto& point : outline)
+        {
+            point.x += x;
+            point.y += y;
+        }
+        Polygon(hdc, outline, _countof(outline));
+        Ellipse(hdc, x - 3, y - 3, x + 4, y + 4);
     }
     else
     {
@@ -624,8 +707,17 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
 // point was over a toolbar button (and the corresponding action was taken).
 static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
-    RECT r_in, r_out, r_fit, r_save;
-    get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save);
+    RECT r_in, r_out, r_fit, r_save, r_settings;
+    get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save, r_settings);
+    if (PtInRect(&r_settings, pt))
+    {
+        show_settings(hwnd);
+        return true;
+    }
+    if (!ctxt->bitmap)
+    {
+        return false;
+    }
     if (PtInRect(&r_in, pt))
     {
         RECT rc;
@@ -706,13 +798,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 );
             SelectObject(memDC, oldBmp);
             DeleteDC(memDC);
-
-            RECT r_in, r_out, r_fit, r_save;
-            get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save);
-            draw_toolbar_button(hdc, r_in, ICON_ZOOM_IN, colors);
-            draw_toolbar_button(hdc, r_out, ICON_ZOOM_OUT, colors);
-            draw_toolbar_button(hdc, r_fit, ICON_FIT, colors);
-            draw_toolbar_button(hdc, r_save, ICON_SAVE, colors);
         }
         else
         {
@@ -726,9 +811,22 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE
                 );
         }
-        if (ctxt && ctxt->bitmap && ctxt->is_animated)
+        if (ctxt)
         {
-            draw_animated_notice(hdc, hwnd, colors.notice);
+            RECT r_in, r_out, r_fit, r_save, r_settings;
+            get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save, r_settings);
+            if (ctxt->bitmap)
+            {
+                draw_toolbar_button(hdc, r_in, ICON_ZOOM_IN, colors);
+                draw_toolbar_button(hdc, r_out, ICON_ZOOM_OUT, colors);
+                draw_toolbar_button(hdc, r_fit, ICON_FIT, colors);
+                draw_toolbar_button(hdc, r_save, ICON_SAVE, colors);
+                if (ctxt->is_animated)
+                {
+                    draw_animated_notice(hdc, hwnd, colors.notice);
+                }
+            }
+            draw_toolbar_button(hdc, r_settings, ICON_SETTINGS, colors);
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -768,7 +866,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_TIMER:
         if (ctxt && wp == COLOR_THEME_TIMER)
         {
-            refresh_color_theme(ctxt, hwnd);
+            refresh_display_settings(ctxt, hwnd);
             return 0;
         }
         break;
@@ -792,10 +890,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_LBUTTONDOWN:
-        if (ctxt && ctxt->bitmap)
+        if (ctxt)
         {
             POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
             if (try_toolbar_click(ctxt, hwnd, pt))
+            {
+                return 0;
+            }
+            if (!ctxt->bitmap)
             {
                 return 0;
             }
@@ -982,7 +1084,9 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         ctxt->pan_y = 0;
         ctxt->natural_size = true;
         ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-        ctxt->dark = use_dark_colors(ctxt->tc_dark);
+        const auto settings = display_settings().load();
+        ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
+        ctxt->checkerboard = settings.checkerboard;
         ctxt->wheel_accum = 0;
         ctxt->panning = false;
         ctxt->last_mouse.x = width / 2;
@@ -996,7 +1100,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
             );
         render_for_client(ctxt, hwnd, true);
         // A Lister child may not receive the Windows theme broadcast sent to
-        // top-level windows. Also picks up theme selections in other views.
+        // top-level windows. Also picks up settings changes from other views.
         SetTimer(hwnd, COLOR_THEME_TIMER, 1000, nullptr);
         // Without this, the window can sit unfocused until the user clicks
         // it, and WM_GETDLGCODE alone does not help until focus is actually
@@ -1056,7 +1160,9 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
     ctxt->pan_y = 0;
     ctxt->natural_size = true;
     ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-    ctxt->dark = use_dark_colors(ctxt->tc_dark);
+    const auto settings = display_settings().load();
+    ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
+    ctxt->checkerboard = settings.checkerboard;
     render_for_client(ctxt, svg_wnd, true);
     InvalidateRect(svg_wnd, nullptr, true);
     notify_fit_state(svg_wnd, true);
@@ -1102,8 +1208,9 @@ PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
             auto tc_dark = (Parameter & lcp_darkmode) != 0;
             if (tc_dark != ctxt->tc_dark)
             {
+                // A theme-only notification can also carry the current fit flag.
                 ctxt->tc_dark = tc_dark;
-                refresh_color_theme(ctxt, ListWin);
+                refresh_display_settings(ctxt, ListWin);
             }
             else if (Parameter & lcp_fittowindow)
             {

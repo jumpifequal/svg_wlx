@@ -3,6 +3,10 @@
 #define IDC_CLOSED_HAND 101
 #define IDC_OPEN_HAND   102
 
+#define IDD_VIEWER_SETTINGS 103
+#define IDC_COLOR_THEME     1001
+#define IDC_CHECKERBOARD    1002
+
 #define VER_FILEVERSION                 2,2,0,0
 #define VER_FILEVERSION_STR             "2.2.0\0"
 #define VER_PRODUCTVERSION              VER_FILEVERSION

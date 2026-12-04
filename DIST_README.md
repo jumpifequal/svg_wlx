@@ -43,8 +43,10 @@ flattens transparent SVGs onto solid white.
 | `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
 | `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
 
-Right-click the preview and open **Color Theme** to change the theme.
-The viewer applies the choice immediately and saves it to `svg_wlx.ini`.
+Click the **Settings** gear beside **Save**, or right-click the preview
+and choose **Settings**. Select a color theme and choose whether to show
+the checkerboard. **OK** saves both settings to `svg_wlx.ini` and applies
+them immediately. **Cancel** discards your changes.
 Older configurations may still contain `TransparentBackgroundColor`.
 The selected theme now provides the transparency background.
 
@@ -87,7 +89,7 @@ Zoom and pan
 Save an image
 -------------
 
-Click the **Save** button at the top right or right-click the preview and
+Click the **Save** button beside the **Settings** gear or right-click the preview and
 choose **Save Image As**. Export uses the full image at the current zoom,
 including any parts outside the visible area. PNG is the default and
 preserves transparency. JPEG (`.jpg` or `.jpeg`) fills transparent areas

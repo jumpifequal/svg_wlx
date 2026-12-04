@@ -36,9 +36,10 @@ Features
   stretched.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
-- Right-click and choose **Color Theme** to follow Windows (the default),
-  follow Total Commander, or always use a light or dark viewer. The theme
-  also controls the background behind transparent SVGs.
+- Click the **Settings** gear next to **Save**, or choose **Settings** from
+  the right-click menu. The dialog lets you follow Windows (the default),
+  follow Total Commander, or always use light or dark colors. You can also
+  toggle the checkerboard. **OK** saves both settings to `svg_wlx.ini`.
 - Use the **Save** toolbar button or right-click and choose **Save Image As**
   to export the full image at the current zoom. PNG is the default and
   preserves transparency. JPEG uses a white background.
@@ -49,7 +50,7 @@ Features
 - Both binaries are statically linked with no runtime dependencies beyond
   standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`, `COMDLG32`, `ADVAPI32`).
 
-![Transparent SVG over a checkerboard in Total Commander's Lister, with the Save button at the far right of the toolbar](samples/screenshot-checkerboard-transparency.png "The down-arrow button saves the image")
+![Transparent SVG over a checkerboard in Total Commander's Lister, with the down-arrow Save button visible](samples/screenshot-checkerboard-transparency.png)
 
 
 Installation
