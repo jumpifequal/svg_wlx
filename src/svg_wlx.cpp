@@ -2,10 +2,13 @@
 #include "bmp_from_svg.h"
 #include "resource.h"
 
+#include <commdlg.h>
 #include <windowsx.h>
 
 #include <cmath>
 #include <wchar.h>
+
+#pragma comment(lib, "comdlg32.lib")
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -238,23 +241,85 @@ static void reset_to_fit(SvgCtxt* ctxt, HWND hwnd)
     notify_fit_state(hwnd, true);
 }
 
+static void save_image(const SvgCtxt* ctxt, HWND hwnd)
+{
+    auto owner = GetAncestor(hwnd, GA_ROOT);
+    auto width = ctxt->width;
+    auto height = ctxt->height;
+    WCHAR source[MAX_PATH];
+    wcscpy_s(source, ctxt->fname);
+
+    WCHAR folder[MAX_PATH] = {};
+    auto* separator = wcsrchr(source, L'\\');
+    auto* basename = separator ? separator + 1 : source;
+    if (separator)
+    {
+        wcsncpy_s(folder, source, basename - source);
+    }
+    WCHAR path[MAX_PATH];
+    wcscpy_s(path, basename);
+    auto* dot = wcsrchr(path, L'.');
+    if (dot && dot != path)
+    {
+        *dot = L'\0';
+    }
+
+    OPENFILENAMEW dialog = {};
+    dialog.lStructSize = sizeof(dialog);
+    dialog.hwndOwner = owner;
+    dialog.lpstrFilter = L"PNG image (*.png)\0*.png\0JPEG image (*.jpg, *.jpeg)\0*.jpg;*.jpeg\0";
+    dialog.nFilterIndex = 1;
+    dialog.lpstrFile = path;
+    dialog.nMaxFile = _countof(path);
+    dialog.lpstrDefExt = L"png";
+    dialog.lpstrInitialDir = folder[0] ? folder : nullptr;
+    dialog.lpstrTitle = L"Save Image As";
+    dialog.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST
+        | OFN_NOCHANGEDIR | OFN_NOTESTFILECREATE;
+    if (!GetSaveFileNameW(&dialog))
+    {
+        if (CommDlgExtendedError())
+        {
+            MessageBoxW(owner, L"Could not open the Save Image As dialog.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
+        }
+        return;
+    }
+
+    auto* extension = path + dialog.nFileExtension;
+    auto jpeg = _wcsicmp(extension, L"jpg") == 0 || _wcsicmp(extension, L"jpeg") == 0;
+    if (!jpeg && _wcsicmp(extension, L"png") != 0)
+    {
+        MessageBoxW(owner, L"Use a .png, .jpg, or .jpeg filename.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (!save_svg_image(source, path, width, height, jpeg))
+    {
+        MessageBoxW(owner, L"Could not save the image to the selected file.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
+    }
+}
+
 ////////////////////////////////////////////////////////////////////////////////
 
-// Small always-visible on-screen zoom toolbar (zoom in / zoom out / fit),
+// Small always-visible on-screen toolbar (zoom in / zoom out / fit / save),
 // top-right corner, for mouse-only use alongside the wheel/keyboard/drag
 // controls.
 static const LONG TOOLBAR_BTN_SIZE   = 28;
 static const LONG TOOLBAR_BTN_GAP    = 4;
 static const LONG TOOLBAR_BTN_MARGIN = 8;
 
-static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out, RECT& r_fit)
+static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out, RECT& r_fit, RECT& r_save)
 {
     RECT rc;
     GetClientRect(hwnd, &rc);
 
-    r_fit.top = TOOLBAR_BTN_MARGIN;
-    r_fit.bottom = TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE;
-    r_fit.right = rc.right - TOOLBAR_BTN_MARGIN;
+    r_save.top = TOOLBAR_BTN_MARGIN;
+    r_save.bottom = TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE;
+    r_save.right = rc.right - TOOLBAR_BTN_MARGIN;
+    r_save.left = r_save.right - TOOLBAR_BTN_SIZE;
+
+    r_fit.top = r_save.top;
+    r_fit.bottom = r_save.bottom;
+    r_fit.right = r_save.left - TOOLBAR_BTN_GAP;
     r_fit.left = r_fit.right - TOOLBAR_BTN_SIZE;
 
     r_zoom_out.top = r_fit.top;
@@ -268,7 +333,7 @@ static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out, RECT
     r_zoom_in.left = r_zoom_in.right - TOOLBAR_BTN_SIZE;
 }
 
-enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT };
+enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_SAVE };
 
 static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon)
 {
@@ -301,6 +366,21 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon)
         MoveToEx(hdc, r.right - off - len, r.bottom - off, nullptr);
         LineTo(hdc, r.right - off, r.bottom - off);
         LineTo(hdc, r.right - off, r.bottom - off - len);
+    }
+    else if (icon == ICON_SAVE)
+    {
+        auto x = (r.left + r.right) / 2;
+        auto y = (r.top + r.bottom) / 2;
+        MoveToEx(hdc, x, y - 8, nullptr);
+        LineTo(hdc, x, y + 3);
+        MoveToEx(hdc, x - 4, y - 1, nullptr);
+        LineTo(hdc, x, y + 3);
+        LineTo(hdc, x + 5, y - 2);
+
+        MoveToEx(hdc, x - 8, y + 3, nullptr);
+        LineTo(hdc, x - 8, y + 8);
+        LineTo(hdc, x + 8, y + 8);
+        LineTo(hdc, x + 8, y + 3);
     }
     else
     {
@@ -426,8 +506,8 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
 // point was over a toolbar button (and the corresponding action was taken).
 static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
-    RECT r_in, r_out, r_fit;
-    get_toolbar_rects(hwnd, r_in, r_out, r_fit);
+    RECT r_in, r_out, r_fit, r_save;
+    get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save);
     if (PtInRect(&r_in, pt))
     {
         RECT rc;
@@ -447,6 +527,11 @@ static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     if (PtInRect(&r_fit, pt))
     {
         reset_to_fit(ctxt, hwnd);
+        return true;
+    }
+    if (PtInRect(&r_save, pt))
+    {
+        save_image(ctxt, hwnd);
         return true;
     }
     return false;
@@ -501,11 +586,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SelectObject(memDC, oldBmp);
             DeleteDC(memDC);
 
-            RECT r_in, r_out, r_fit;
-            get_toolbar_rects(hwnd, r_in, r_out, r_fit);
+            RECT r_in, r_out, r_fit, r_save;
+            get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save);
             draw_toolbar_button(hdc, r_in, ICON_ZOOM_IN);
             draw_toolbar_button(hdc, r_out, ICON_ZOOM_OUT);
             draw_toolbar_button(hdc, r_fit, ICON_FIT);
+            draw_toolbar_button(hdc, r_save, ICON_SAVE);
         }
         else
         {
@@ -628,6 +714,33 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             }
         }
         return 0;
+
+    case WM_CONTEXTMENU:
+        if (ctxt && ctxt->bitmap)
+        {
+            POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
+            if (pt.x == -1 && pt.y == -1)
+            {
+                pt = { TOOLBAR_BTN_MARGIN, TOOLBAR_BTN_MARGIN };
+                ClientToScreen(hwnd, &pt);
+            }
+            if (auto menu = CreatePopupMenu())
+            {
+                AppendMenuW(menu, MF_STRING, 1, L"&Save Image As...");
+                auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
+                    pt.x, pt.y, 0, hwnd, nullptr);
+                DestroyMenu(menu);
+                if (command == 1)
+                {
+                    if (auto* current = get_ctxt(hwnd))
+                    {
+                        save_image(current, hwnd);
+                    }
+                }
+            }
+            return 0;
+        }
+        break;
 
     case WM_KEYDOWN:
         if (ctxt && (wp == 'F' || wp == 'f'))

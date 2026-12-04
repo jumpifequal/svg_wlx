@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.2.0 - Save images from Lister
+
+* Added a **Save** toolbar button and a **Save Image As** right-click action. Both export the full SVG at the current zoom. PNG is the default and preserves transparency. JPEG uses a white background.
+
 ## v2.1.3 - Don't stretch small images on open
 
 * Changed: an SVG smaller than the Lister window now opens at its native pixel size (centered), instead of being stretched to fill the window. Press **F** (or double-click) to fit it to the window as before; resizing the window keeps native size until you do.

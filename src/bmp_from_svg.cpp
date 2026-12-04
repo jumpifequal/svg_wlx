@@ -2,6 +2,10 @@
 #include "bmp_from_svg.h"
 
 #include "lunasvg.h"
+#include "plutovg.h"
+
+#include <cstdio>
+#include <wchar.h>
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -172,16 +176,7 @@ bool svg_file_has_animation(PCWSTR fname)
 
 ////////////////////////////////////////////////////////////////////////////////
 
-HBITMAP bitmap_from_svg(
-    PCWSTR fname,
-    LONG max_width,
-    LONG max_height,
-    COLORREF back_color,
-    LONG& width,
-    LONG& height,
-    bool checkerboard,
-    bool allow_upscale
-    )
+static std::unique_ptr<lunasvg::Document> load_svg(PCWSTR fname)
 {
     DWORD size = 0;
     auto* buf = read_file(fname, size);
@@ -206,6 +201,72 @@ HBITMAP bitmap_from_svg(
 
     auto doc = lunasvg::Document::loadFromData(content, content_size);
     free(buf);
+    return doc;
+}
+
+bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg)
+{
+    auto doc = load_svg(source);
+    if (!doc)
+    {
+        return false;
+    }
+
+    auto bitmap = doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u);
+    if (bitmap.isNull())
+    {
+        return false;
+    }
+
+    // Encode beside the destination so a failed export leaves any existing file intact.
+    WCHAR folder[MAX_PATH];
+    wcscpy_s(folder, destination);
+    auto* filename = wcsrchr(folder, L'\\');
+    if (!filename)
+    {
+        return false;
+    }
+    filename[1] = L'\0';
+    WCHAR temp[MAX_PATH];
+    if (!GetTempFileNameW(folder, L"svg", 0, temp))
+    {
+        return false;
+    }
+
+    bool saved = false;
+    if (auto* file = _wfopen(temp, L"wb"))
+    {
+        auto write_chunk = [](void* closure, void* data, int size)
+        {
+            std::fwrite(data, 1, size, static_cast<std::FILE*>(closure));
+        };
+        auto encoded = jpeg
+            ? plutovg_surface_write_to_jpg_stream(bitmap.surface(), write_chunk, file, 90)
+            : bitmap.writeToPng(write_chunk, file);
+        auto write_failed = std::ferror(file);
+        auto close_failed = std::fclose(file);
+        saved = encoded && !write_failed && !close_failed
+            && MoveFileExW(temp, destination, MOVEFILE_REPLACE_EXISTING);
+    }
+    if (!saved)
+    {
+        DeleteFileW(temp);
+    }
+    return saved;
+}
+
+HBITMAP bitmap_from_svg(
+    PCWSTR fname,
+    LONG max_width,
+    LONG max_height,
+    COLORREF back_color,
+    LONG& width,
+    LONG& height,
+    bool checkerboard,
+    bool allow_upscale
+    )
+{
+    auto doc = load_svg(fname);
     if (!doc)
     {
         return nullptr;

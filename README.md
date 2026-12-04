@@ -36,12 +36,15 @@ Features
   stretched.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
+- Use the **Save** toolbar button or right-click and choose **Save Image As**
+  to export the full image at the current zoom. PNG is the default and
+  preserves transparency. JPEG uses a white background.
 - Detects SMIL/CSS-animated SVGs and shows a small notice that only the
   first frame is displayed, rather than silently freezing the animation.
 - Stays sharp across window resizes and DPI changes — it re-rasterizes
   the vector source at the new size instead of stretching a fixed bitmap.
 - Both binaries are statically linked with no runtime dependencies beyond
-  standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`).
+  standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`, `COMDLG32`).
 
 ![Transparent SVG shown over a checkerboard background in Total Commander's Lister](samples/screenshot-checkerboard-transparency.png "Checkerboard transparency in the Lister view")
 
@@ -49,8 +52,9 @@ Features
 Installation
 ------------
 
-Grab a release `.zip` and drag it onto the Total Commander window to
-install (or install manually) — see
+Download the install ZIP from the [latest GitHub release](https://github.com/jumpifequal/svg_wlx/releases/latest)
+and drag it onto the Total Commander window. The ZIP includes both the
+32-bit and 64-bit plugins. See
 [DIST_README.md](DIST_README.md#installation) for details, and
 [DIST_README.md](DIST_README.md#configuration) for the optional
 `svg_wlx.ini` settings.

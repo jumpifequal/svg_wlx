@@ -59,7 +59,8 @@ pointing at the appropriate binary for your Total Commander bitness.
 
 No other files or runtime dependencies are required — both binaries are
 fully self-contained (statically linked; verified with `dumpbin
-/DEPENDENTS` to depend only on `KERNEL32.dll`, `USER32.dll`, `GDI32.dll`).
+/DEPENDENTS` shows standard Windows DLLs such as `KERNEL32.dll`,
+`USER32.dll`, `GDI32.dll`, and `COMDLG32.dll`).
 
 
 Zoom and pan
@@ -78,6 +79,14 @@ Zoom and pan
   while actively dragging it — the typical pan-cursor convention.
 - Zoom and pan also reset to fit-to-window whenever a new file is loaded.
 
+Save an image
+-------------
+
+Click the **Save** button at the top right or right-click the preview and
+choose **Save Image As**. Export uses the full image at the current zoom,
+including any parts outside the visible area. PNG is the default and
+preserves transparency. JPEG (`.jpg` or `.jpeg`) fills transparent areas
+with white.
 
 What's changed in this fork
 ----------------------------
