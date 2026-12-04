@@ -1,8 +1,10 @@
 # Changelog
 
-## v2.2.0 - Save images from Lister
+## v2.2.0 - Save images and choose a viewer theme
 
 * Added a **Save** toolbar button and a **Save Image As** right-click action. Both export the full SVG at the current zoom. PNG is the default and preserves transparency. JPEG uses a white background.
+* Added **Color Theme** to the right-click menu and `colorTheme` to `svg_wlx.ini`. The viewer can follow Windows or Total Commander, or always use light or dark colors.
+* The active theme now supplies the checkerboard and solid transparency backgrounds. This replaces `TransparentBackgroundColor`.
 
 ## v2.1.3 - Don't stretch small images on open
 

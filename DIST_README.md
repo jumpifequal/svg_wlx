@@ -40,8 +40,13 @@ flattens transparent SVGs onto solid white.
 
 | Key                          | Default   | Meaning                                                              |
 |-------------------------------|-----------|------------------------------------------------------------------------|
-| `Checkerboard`                 | `1`       | `1` shows a light/dark checkerboard behind transparent pixels (the usual image-editor convention); `0` fills them with `TransparentBackgroundColor` instead. |
-| `TransparentBackgroundColor`   | `FFFFFF`  | Hex RGB (no `#`) used to fill transparent pixels when `Checkerboard=0`. Ignored otherwise. |
+| `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
+| `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
+
+Right-click the preview and open **Color Theme** to change the theme.
+The viewer applies the choice immediately and saves it to `svg_wlx.ini`.
+Older configurations may still contain `TransparentBackgroundColor`.
+The selected theme now provides the transparency background.
 
 
 Installation
@@ -60,7 +65,7 @@ pointing at the appropriate binary for your Total Commander bitness.
 No other files or runtime dependencies are required — both binaries are
 fully self-contained (statically linked; verified with `dumpbin
 /DEPENDENTS` shows standard Windows DLLs such as `KERNEL32.dll`,
-`USER32.dll`, `GDI32.dll`, and `COMDLG32.dll`).
+`USER32.dll`, `GDI32.dll`, `COMDLG32.dll`, and `ADVAPI32.dll`).
 
 
 Zoom and pan

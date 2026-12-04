@@ -10,7 +10,8 @@ HBITMAP bitmap_from_svg(
     LONG& width,
     LONG& height,
     bool checkerboard = false,
-    bool allow_upscale = true
+    bool allow_upscale = true,
+    bool dark_checkerboard = false
     );
 
 bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg);

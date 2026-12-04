@@ -65,12 +65,10 @@ static char* read_file(PCWSTR fname, DWORD& size)
 // cells anchored at the bitmap's own (0,0) so it re-tiles cleanly at any
 // render size (zoom re-renders the whole bitmap rather than stretching it).
 static const int CHECKER_CELL = 8;
-static const BYTE CHECKER_LIGHT = 0xFF;
-static const BYTE CHECKER_DARK  = 0xC0;
-
-inline BYTE checker_shade(LONG x, LONG y)
+inline BYTE checker_shade(LONG x, LONG y, bool dark)
 {
-    return (((x / CHECKER_CELL) + (y / CHECKER_CELL)) & 1) ? CHECKER_DARK : CHECKER_LIGHT;
+    auto alternate = ((x / CHECKER_CELL) + (y / CHECKER_CELL)) & 1;
+    return alternate ? (dark ? 0x48 : 0xC0) : (dark ? 0x70 : 0xFF);
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -263,7 +261,8 @@ HBITMAP bitmap_from_svg(
     LONG& width,
     LONG& height,
     bool checkerboard,
-    bool allow_upscale
+    bool allow_upscale,
+    bool dark_checkerboard
     )
 {
     auto doc = load_svg(fname);
@@ -345,7 +344,7 @@ HBITMAP bitmap_from_svg(
                 auto bg_b = BG_B;
                 if (checkerboard && sa < 255)
                 {
-                    auto shade = checker_shade(x, y);
+                    auto shade = checker_shade(x, y, dark_checkerboard);
                     bg_r = bg_g = bg_b = shade;
                 }
 
