@@ -50,7 +50,7 @@ Features
 - Both binaries are statically linked with no runtime dependencies beyond
   standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`, `COMDLG32`, `ADVAPI32`).
 
-![Transparent SVG over a checkerboard in Total Commander's Lister, with the down-arrow Save button visible](samples/screenshot-checkerboard-transparency.png)
+![Transparent SVG over a checkerboard in Total Commander's Lister, with Save and the Settings gear visible](samples/screenshot-checkerboard-transparency.png)
 
 
 Installation
