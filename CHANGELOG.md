@@ -1,10 +1,18 @@
 # Changelog
 
-## v2.4.0 - Animated SVG playback
+## v2.4.0 - Clipboard, original size, and animated SVG playback
 
-* Play declarative SMIL and CSS animations in Lister and Quick View with the optional Microsoft Edge WebView2 Runtime. Without playback, the viewer shows a static preview.
-* Pause and resume with **Space** while the viewer has focus, the toolbar button, or the right-click menu. The button follows the viewer's light or dark theme.
-* Pause playback to copy or save the full current frame at the current zoom. Clipboard images and PNG exports preserve transparency, including areas outside the viewport.
+### Viewer controls
+
+* **Copy Image** copies the full rendered SVG at the current zoom, including areas outside the viewport. Use **Ctrl+C**, the toolbar button, or the right-click menu. The clipboard bitmap preserves transparency in compatible apps.
+* **Original Size (1:1)** resets zoom and pan to the SVG's native pixel size. Use the toolbar or the right-click menu. **F** and double-click fit the image to the window.
+* Toolbar icons have clearer outlines and more detail in both light and dark themes.
+
+### Animated SVGs
+
+* Play declarative **SMIL and CSS animations** in Lister and Quick View with the optional Microsoft Edge WebView2 Runtime. The viewer shows a static preview if playback is unavailable.
+* **Pause and resume** with **Space** while the viewer has focus, the toolbar button, or the right-click menu.
+* **Copy and Save** are available while the animation is paused. They capture the full current frame, including areas outside the viewport. Clipboard and PNG output retain transparency.
 * Added [CSS animation](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/css-animation.svg) and [svgShadow animated](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/svgShadow%20animated.svg) samples.
 
 ## v2.3.0 - Copy images and reset zoom to original size
