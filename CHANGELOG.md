@@ -4,6 +4,8 @@
 
 ### Viewer controls
 
+* Drawings open centered at **90% of fit-to-window**, including small SVGs.
+* Reduced flicker during panning and resizing by drawing the image and toolbar together. Animated previews skip redundant updates during dragging.
 * **Copy Image** copies the full rendered SVG at the current zoom, including areas outside the viewport. Use **Ctrl+C**, the toolbar button, or the right-click menu. The clipboard bitmap preserves transparency in compatible apps.
 * **Original Size (1:1)** resets zoom and pan to the SVG's native pixel size. Use the toolbar or the right-click menu. **F** and double-click fit the image to the window.
 * Toolbar icons have clearer outlines and more detail in both light and dark themes.

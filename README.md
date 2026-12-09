@@ -33,7 +33,8 @@ Features
   (10%-800%, centered on the cursor), click-and-drag to pan, on-screen
   zoom/fit buttons, **F** or double-click to fit the image to the window.
   Use the **1:1** toolbar button or right-click and choose **Original Size**
-  to return to the SVG's native pixel size. Smaller SVGs open at that size.
+  to return to the SVG's native pixel size. Drawings open at **90% of
+  fit-to-window**, with room around the image.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
 - Click the **Settings** gear next to **Save**, or choose **Settings** from

@@ -208,9 +208,12 @@ public:
         swprintf_s(script, L"svgWlxLayout(%ld,%ld,%ld,%ld,'#%02x%02x%02x','%ls')",
             width, height, x, y, GetRValue(background), GetGValue(background), GetBValue(background),
             checkerboard ? checker : L"transparent");
-        layout_script_ = script;
-        if (ready_ && !capturing_)
-            webview_->ExecuteScript(layout_script_.c_str(), nullptr);
+        if (layout_script_ != script)
+        {
+            layout_script_ = script;
+            layout_dirty_ = true;
+            apply_layout();
+        }
     }
 
     void toggle() override
@@ -266,6 +269,29 @@ public:
     }
 
 private:
+    void apply_layout()
+    {
+        if (!ready_ || capturing_ || layout_pending_ || !layout_dirty_)
+            return;
+
+        // Keep only the latest viewport when mouse events arrive faster than WebView2 can draw.
+        layout_dirty_ = false;
+        layout_pending_ = true;
+        auto result = webview_->ExecuteScript(layout_script_.c_str(),
+            Callback<ICoreWebView2ExecuteScriptCompletedHandler>(
+                [weak = weak_from_this()](HRESULT, PCWSTR)
+                {
+                    if (auto self = weak.lock())
+                    {
+                        self->layout_pending_ = false;
+                        self->apply_layout();
+                    }
+                    return S_OK;
+                }).Get());
+        if (FAILED(result))
+            layout_pending_ = false;
+    }
+
     void notify() const { PostMessageW(parent_, WM_SVG_ANIMATION_CHANGED, 0, 0); }
 
     void set_status(AnimationStatus status)
@@ -463,7 +489,7 @@ private:
                         else
                         {
                             self->ready_ = true;
-                            self->webview_->ExecuteScript(self->layout_script_.c_str(), nullptr);
+                            self->apply_layout();
                             ShowWindow(self->host_, SW_SHOWNA);
                             self->controller_->put_IsVisible(TRUE);
                             self->set_status(AnimationStatus::Playing);
@@ -495,9 +521,9 @@ private:
 
     void finish_capture(const std::vector<BYTE>& png)
     {
-        if (ready_)
-            webview_->ExecuteScript(layout_script_.c_str(), nullptr);
         capturing_ = false;
+        layout_dirty_ = true;
+        apply_layout();
         auto callback = std::move(capture_callback_);
         notify();
         callback(png);
@@ -509,6 +535,8 @@ private:
     bool shell_started_ = false;
     bool ready_ = false;
     bool capturing_ = false;
+    bool layout_dirty_ = false;
+    bool layout_pending_ = false;
     AnimationStatus status_ = AnimationStatus::Starting;
     RECT bounds_{};
     LONG width_ = 0;

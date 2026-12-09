@@ -2,7 +2,7 @@
 
 ////////////////////////////////////////////////////////////////////////////////
 
-enum class BitmapScale { Fit, ShrinkOnly, Original };
+enum class BitmapScale { Fit, Original };
 
 HBITMAP bitmap_from_svg(
     PCWSTR fname,

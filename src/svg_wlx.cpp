@@ -6,6 +6,7 @@
 #include <commdlg.h>
 #include <windowsx.h>
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <initializer_list>
@@ -188,15 +189,64 @@ static HCURSOR open_hand_cursor()
 static const float ZOOM_MIN  = 0.1f;
 static const float ZOOM_MAX  = 8.0f;
 static const float ZOOM_STEP = 1.1f;  // multiplier per wheel notch / +- press
+static const float STARTUP_ZOOM = 0.9f;
 static const UINT_PTR COLOR_THEME_TIMER = 1;
+
+class PaintBuffer
+{
+public:
+    ~PaintBuffer()
+    {
+        if (dc_)
+            DeleteDC(dc_);
+        if (bitmap_)
+            DeleteObject(bitmap_);
+    }
+
+    HDC get(HDC target, LONG width, LONG height)
+    {
+        if (width <= 0 || height <= 0)
+            return nullptr;
+        if (!dc_)
+            dc_ = CreateCompatibleDC(target);
+        if (!dc_)
+            return nullptr;
+        if (width_ == width && height_ == height)
+            return dc_;
+
+        auto bitmap = CreateCompatibleBitmap(target, width, height);
+        if (!bitmap)
+            return nullptr;
+        if (!SelectObject(dc_, bitmap))
+        {
+            DeleteObject(bitmap);
+            return nullptr;
+        }
+        if (bitmap_)
+            DeleteObject(bitmap_);
+        bitmap_ = bitmap;
+        width_ = width;
+        height_ = height;
+        return dc_;
+    }
+
+private:
+    HDC dc_ = nullptr;
+    HBITMAP bitmap_ = nullptr;
+    LONG width_ = 0;
+    LONG height_ = 0;
+};
 
 struct SvgCtxt
 {
+    PaintBuffer paint_buffer;
     HBITMAP bitmap;
     LONG    width;         // rendered bitmap size (at current zoom)
     LONG    height;
     LONG    client_cx;     // client size the bitmap was rendered for
     LONG    client_cy;
+    LONG    target_w;      // requested box, which may differ from the bitmap's aspect ratio
+    LONG    target_h;
     float   zoom;          // 1.0 = fit-to-window
     LONG    pan_x;         // top-left of the visible viewport into the
     LONG    pan_y;         // (possibly larger-than-window) zoomed bitmap
@@ -210,7 +260,7 @@ struct SvgCtxt
     bool    is_animated;
     bool    playback_shortcut;
     std::shared_ptr<AnimationView> animation;
-    BitmapScale scaling;   // initial view shrinks to fit only when necessary
+    BitmapScale scaling;
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
     bool    checkerboard;
@@ -388,11 +438,10 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         layout_animation(ctxt, hwnd);
         return;
     }
-    auto target_w = LONG(cx * ctxt->zoom + 0.5f);
-    auto target_h = LONG(cy * ctxt->zoom + 0.5f);
+    auto target_w = (std::max)(1L, LONG(cx * ctxt->zoom + 0.5f));
+    auto target_h = (std::max)(1L, LONG(cy * ctxt->zoom + 0.5f));
     if (!force && ctxt->bitmap && (ctxt->scaling == BitmapScale::Original
-        || (cx == ctxt->client_cx && cy == ctxt->client_cy
-            && target_w == ctxt->width && target_h == ctxt->height)))
+        || (target_w == ctxt->target_w && target_h == ctxt->target_h)))
     {
         ctxt->client_cx = cx;
         ctxt->client_cy = cy;
@@ -417,6 +466,8 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         );
     ctxt->client_cx = cx;
     ctxt->client_cy = cy;
+    ctxt->target_w = target_w;
+    ctxt->target_h = target_h;
     clamp_pan(ctxt, cx, cy);
     layout_animation(ctxt, hwnd);
 }
@@ -990,8 +1041,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_PAINT:
     {
         const auto& colors = viewer_colors(ctxt && ctxt->dark);
-        hdc = BeginPaint(hwnd, &ps);
+        auto window_dc = BeginPaint(hwnd, &ps);
         GetClientRect(hwnd, &rc);
+        hdc = ctxt ? ctxt->paint_buffer.get(window_dc, rc.right, rc.bottom) : nullptr;
+        const auto saved_dc = hdc ? SaveDC(hdc) : 0;
+        if (saved_dc)
+            IntersectClipRect(hdc, ps.rcPaint.left, ps.rcPaint.top, ps.rcPaint.right, ps.rcPaint.bottom);
+        else
+            hdc = window_dc;
         SetDCBrushColor(hdc, colors.background);
         FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         const bool showing_animation = ctxt && animation_visible(ctxt);
@@ -1060,6 +1117,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 draw_animated_notice(hdc, hwnd, colors.notice, status);
             }
+        }
+        if (saved_dc)
+        {
+            // Present the background, image and controls together to avoid a visible erase.
+            RestoreDC(hdc, saved_dc);
+            const auto& dirty = ps.rcPaint;
+            BitBlt(window_dc, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,
+                hdc, dirty.left, dirty.top, SRCCOPY);
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -1185,11 +1250,18 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 get_image_area(hwnd, ctxt, rc);
                 auto dx = ctxt->last_mouse.x - ctxt->pan_anchor.x;
                 auto dy = ctxt->last_mouse.y - ctxt->pan_anchor.y;
+                auto previous_x = ctxt->pan_x;
+                auto previous_y = ctxt->pan_y;
                 ctxt->pan_x = ctxt->pan_anchor_x - dx;
                 ctxt->pan_y = ctxt->pan_anchor_y - dy;
                 clamp_pan(ctxt, rc.right - rc.left, rc.bottom - rc.top);
-                layout_animation(ctxt, hwnd);
-                InvalidateRect(hwnd, nullptr, false);
+                if (ctxt->pan_x != previous_x || ctxt->pan_y != previous_y)
+                {
+                    if (animation_visible(ctxt))
+                        layout_animation(ctxt, hwnd);
+                    else
+                        InvalidateRect(hwnd, &rc, false);
+                }
             }
         }
         return 0;
@@ -1322,9 +1394,8 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         wc.lpfnWndProc    = wnd_proc;
         wc.hInstance      = hinst();
         wc.hCursor        = LoadCursor(nullptr, IDC_ARROW);
-        wc.hbrBackground  = HBRUSH(GetStockObject(WHITE_BRUSH));
         wc.lpszClassName  = L"svg_wlx";
-        wc.style          = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
+        wc.style          = CS_DBLCLKS;
         wnd_class = RegisterClass(&wc);
         if (wnd_class == 0)
         {
@@ -1355,10 +1426,10 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         ctxt->bitmap = nullptr;
         ctxt->client_cx = 0;
         ctxt->client_cy = 0;
-        ctxt->zoom = 1.0f;
+        ctxt->zoom = STARTUP_ZOOM;
         ctxt->pan_x = 0;
         ctxt->pan_y = 0;
-        ctxt->scaling = BitmapScale::ShrinkOnly;
+        ctxt->scaling = BitmapScale::Fit;
         ctxt->tc_dark = (flags & lcp_darkmode) != 0;
         const auto settings = display_settings().load();
         ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
@@ -1383,7 +1454,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         // here - matches the pattern used by GPXLister.cpp (a sibling WLX
         // plugin, read-only reference), which sets focus right after create.
         SetFocus(hwnd);
-        notify_fit_state(hwnd, true);
+        notify_fit_state(hwnd, false);
     }
     else
     {
@@ -1431,17 +1502,17 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
 
     wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
     open_animation(ctxt, svg_wnd);
-    ctxt->zoom = 1.0f;  // new file: reset zoom/pan to natural size (until F)
+    ctxt->zoom = STARTUP_ZOOM;
     ctxt->pan_x = 0;
     ctxt->pan_y = 0;
-    ctxt->scaling = BitmapScale::ShrinkOnly;
+    ctxt->scaling = BitmapScale::Fit;
     ctxt->tc_dark = (flags & lcp_darkmode) != 0;
     const auto settings = display_settings().load();
     ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
     ctxt->checkerboard = settings.checkerboard;
     render_for_client(ctxt, svg_wnd, true);
-    InvalidateRect(svg_wnd, nullptr, true);
-    notify_fit_state(svg_wnd, true);
+    InvalidateRect(svg_wnd, nullptr, false);
+    notify_fit_state(svg_wnd, false);
     return ctxt->bitmap ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
 }
 

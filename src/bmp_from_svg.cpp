@@ -389,7 +389,7 @@ HBITMAP bitmap_from_svg(
     auto scaleX = float(max_width) / doc_width;
     auto scaleY = float(max_height) / doc_height;
     auto scale = (scaleX < scaleY) ? scaleX : scaleY;
-    if (scaling != BitmapScale::Fit && scale > 1.0f)
+    if (scaling == BitmapScale::Original && scale > 1.0f)
     {
         scale = 1.0f;
     }

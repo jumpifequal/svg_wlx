@@ -86,8 +86,8 @@ Zoom and pan
 - The mouse cursor becomes an **open hand** while hovering over a
   zoomed-in image (signaling it can be dragged) and a **closed hand**
   while actively dragging it — the typical pan-cursor convention.
-- Loading a new file resets zoom and pan. Smaller SVGs open at their
-  native pixel size.
+- Drawings open centered at **90% of fit-to-window**. Switching files starts
+  the new drawing at the same scale.
 
 Copy an image
 -------------
