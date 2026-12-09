@@ -47,7 +47,8 @@ Features
   right-click menu to copy the full image at the current zoom. The clipboard
   bitmap carries transparency for apps that support it.
 - Plays SMIL and CSS animations with the optional Microsoft Edge WebView2
-  Runtime. Use the **Pause/Play** toolbar button or the right-click menu.
+  Runtime. Press **Space** with the viewer focused, use the **Pause/Play**
+  toolbar button, or open the right-click menu.
   **Copy** and **Save** capture the full current frame while paused.
   The viewer shows a static preview when playback is unavailable.
   Try [SMIL](samples/bouncing-circles.svg), [CSS](samples/css-animation.svg),

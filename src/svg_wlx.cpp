@@ -208,6 +208,7 @@ struct SvgCtxt
     POINT   last_mouse;    // last known client-space mouse position, used as
                             // the zoom anchor for +/- keyboard zooming
     bool    is_animated;
+    bool    playback_shortcut;
     std::shared_ptr<AnimationView> animation;
     BitmapScale scaling;   // initial view shrinks to fit only when necessary
     bool    tc_dark;       // lcp_darkmode from the host
@@ -230,6 +231,87 @@ static bool animation_visible(const SvgCtxt* ctxt)
 {
     auto status = animation_status(ctxt);
     return status != AnimationStatus::Starting && status != AnimationStatus::Unavailable;
+}
+
+static constexpr UINT WM_SVG_TOGGLE_PLAYBACK = WM_APP + 33;
+static thread_local HHOOK playback_key_hook;
+static thread_local unsigned playback_shortcuts;
+
+static bool unmodified_space(WPARAM key)
+{
+    return key == VK_SPACE && GetKeyState(VK_CONTROL) >= 0
+        && GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0;
+}
+
+static HWND playback_viewer_for_key(HWND target)
+{
+    auto root = GetAncestor(target, GA_ROOT);
+    if (!root || root != GetForegroundWindow() || !IsWindowEnabled(root))
+        return nullptr;
+
+    GUITHREADINFO thread_info{sizeof(thread_info)};
+    if (!GetGUIThreadInfo(GetCurrentThreadId(), &thread_info)
+        || (thread_info.flags & (GUI_INMENUMODE | GUI_SYSTEMMENUMODE | GUI_POPUPMENUMODE | GUI_INMOVESIZE)))
+    {
+        return nullptr;
+    }
+
+    for (auto window = target; window && window != root; window = GetAncestor(window, GA_PARENT))
+    {
+        if (GetClassLongPtrW(window, GCW_ATOM) == wnd_class)
+            return window;
+    }
+
+    // Lister can focus its frame. Don't take Space from sibling controls such as the file list.
+    return target == root && thread_info.hwndFocus == root
+        ? FindWindowExW(root, nullptr, MAKEINTATOM(wnd_class), nullptr)
+        : nullptr;
+}
+
+static LRESULT CALLBACK playback_key_proc(int code, WPARAM remove, LPARAM payload)
+{
+    if (code == HC_ACTION && remove == PM_REMOVE)
+    {
+        auto* msg = reinterpret_cast<MSG*>(payload);
+        if ((msg->message == WM_KEYDOWN || msg->message == WM_KEYUP) && unmodified_space(msg->wParam))
+        {
+            auto viewer = playback_viewer_for_key(msg->hwnd);
+            auto* ctxt = viewer ? get_ctxt(viewer) : nullptr;
+            if (ctxt && ctxt->playback_shortcut && IsWindowVisible(viewer) && animation_visible(ctxt))
+            {
+                if (msg->message == WM_KEYDOWN && !(msg->lParam & (1L << 30)))
+                    PostMessageW(viewer, WM_SVG_TOGGLE_PLAYBACK, 0, 0);
+                msg->message = WM_NULL;
+            }
+        }
+    }
+    return CallNextHookEx(nullptr, code, remove, payload);
+}
+
+static void update_playback_shortcut(SvgCtxt* ctxt, bool enabled)
+{
+    if (ctxt->playback_shortcut == enabled)
+        return;
+    if (enabled)
+    {
+        // The host can consume Space before the viewer's window procedure receives it.
+        if (!playback_key_hook)
+            playback_key_hook = SetWindowsHookExW(WH_GETMESSAGE, playback_key_proc, nullptr, GetCurrentThreadId());
+        if (playback_key_hook)
+        {
+            ++playback_shortcuts;
+            ctxt->playback_shortcut = true;
+        }
+    }
+    else
+    {
+        ctxt->playback_shortcut = false;
+        if (--playback_shortcuts == 0)
+        {
+            UnhookWindowsHookEx(playback_key_hook);
+            playback_key_hook = nullptr;
+        }
+    }
 }
 
 static bool can_export(const SvgCtxt* ctxt)
@@ -283,6 +365,7 @@ static void layout_animation(SvgCtxt* ctxt, HWND hwnd)
 
 static void open_animation(SvgCtxt* ctxt, HWND hwnd)
 {
+    update_playback_shortcut(ctxt, false);
     ctxt->animation.reset();
     ctxt->is_animated = svg_file_has_animation(ctxt->fname);
     if (ctxt->is_animated)
@@ -573,7 +656,7 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
             ? MF_ENABLED : MF_GRAYED);
         AppendMenuW(menu, playback_flags, playback_command,
             status == AnimationStatus::Paused || status == AnimationStatus::Resuming
-                ? L"&Play Animation" : L"&Pause Animation");
+                ? L"&Play Animation\tSpace" : L"&Pause Animation\tSpace");
     }
     AppendMenuW(menu, image_flags, original_command, L"&Original Size (1:1)");
     AppendMenuW(menu, export_flags, copy_command, L"&Copy Image\tCtrl+C");
@@ -988,11 +1071,17 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SVG_ANIMATION_CHANGED:
         if (ctxt)
         {
+            update_playback_shortcut(ctxt, animation_visible(ctxt));
             get_image_area(hwnd, ctxt, rc);
             if (ctxt->client_cx != rc.right - rc.left || ctxt->client_cy != rc.bottom - rc.top)
                 render_for_client(ctxt, hwnd);
             InvalidateRect(hwnd, nullptr, false);
         }
+        return 0;
+
+    case WM_SVG_TOGGLE_PLAYBACK:
+        if (ctxt && animation_visible(ctxt))
+            ctxt->animation->toggle();
         return 0;
 
     case WM_SVG_EXPORT_FAILED:
@@ -1139,6 +1228,12 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_KEYDOWN:
+        if (ctxt && unmodified_space(wp) && animation_visible(ctxt))
+        {
+            if (!(lp & (1L << 30)))
+                ctxt->animation->toggle();
+            return 0;
+        }
         if (ctxt && wp == 'C' && GetKeyState(VK_CONTROL) < 0)
         {
             copy_image(ctxt, hwnd);
@@ -1169,6 +1264,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         if (ctxt)
         {
+            update_playback_shortcut(ctxt, false);
             KillTimer(hwnd, COLOR_THEME_TIMER);
             SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
             if (ctxt->bitmap)

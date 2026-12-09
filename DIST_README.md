@@ -101,9 +101,9 @@ Animated SVGs
 -------------
 
 The viewer plays SMIL and CSS animations when WebView2 is available. Use
-the **Pause/Play** toolbar button or the right-click menu. Pause playback
-to enable **Copy** and **Save** for the full current frame. File-list
-thumbnails remain static.
+the **Pause/Play** toolbar button, the right-click menu, or **Space** with
+the viewer focused. While paused, **Copy** and **Save** capture the full
+current frame. File-list thumbnails remain static.
 
 Save an image
 -------------
