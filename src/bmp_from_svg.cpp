@@ -253,6 +253,73 @@ bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, 
     return saved;
 }
 
+bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height)
+{
+    auto doc = load_svg(source);
+    if (!doc)
+    {
+        return false;
+    }
+    auto bitmap = doc->renderToBitmap(width, height);
+    if (bitmap.isNull())
+    {
+        return false;
+    }
+    bitmap.convertToRGBA();
+
+    BITMAPV5HEADER header = {};
+    header.bV5Size = sizeof(header);
+    header.bV5Width = bitmap.width();
+    header.bV5Height = -bitmap.height();
+    header.bV5Planes = 1;
+    header.bV5BitCount = 32;
+    header.bV5Compression = BI_BITFIELDS;
+    header.bV5SizeImage = bitmap.width() * bitmap.height() * 4;
+    header.bV5RedMask = 0x00FF0000;
+    header.bV5GreenMask = 0x0000FF00;
+    header.bV5BlueMask = 0x000000FF;
+    header.bV5AlphaMask = 0xFF000000;
+    header.bV5CSType = LCS_sRGB;
+    header.bV5Intent = LCS_GM_IMAGES;
+    auto data = GlobalAlloc(GMEM_MOVEABLE, sizeof(header) + header.bV5SizeImage);
+    if (!data)
+    {
+        return false;
+    }
+    auto* dib = static_cast<BITMAPV5HEADER*>(GlobalLock(data));
+    if (!dib)
+    {
+        GlobalFree(data);
+        return false;
+    }
+    *dib = header;
+    auto* bgra = reinterpret_cast<BYTE*>(dib + 1);
+    for (int y = 0; y < bitmap.height(); ++y)
+    {
+        auto* rgba = bitmap.data() + y * bitmap.stride();
+        for (int x = 0; x < bitmap.width(); ++x, rgba += 4, bgra += 4)
+        {
+            bgra[0] = rgba[2];
+            bgra[1] = rgba[1];
+            bgra[2] = rgba[0];
+            bgra[3] = rgba[3];
+        }
+    }
+    GlobalUnlock(data);
+
+    bool copied = false;
+    if (OpenClipboard(owner))
+    {
+        copied = EmptyClipboard() && SetClipboardData(CF_DIBV5, data);
+        CloseClipboard();
+    }
+    if (!copied)
+    {
+        GlobalFree(data);
+    }
+    return copied;
+}
+
 HBITMAP bitmap_from_svg(
     PCWSTR fname,
     LONG max_width,
@@ -261,7 +328,7 @@ HBITMAP bitmap_from_svg(
     LONG& width,
     LONG& height,
     bool checkerboard,
-    bool allow_upscale,
+    BitmapScale scaling,
     bool dark_checkerboard
     )
 {
@@ -278,13 +345,13 @@ HBITMAP bitmap_from_svg(
         return nullptr;
     }
 
-    if (max_width > MAX_RENDER_DIMENSION) max_width = MAX_RENDER_DIMENSION;
-    if (max_height > MAX_RENDER_DIMENSION) max_height = MAX_RENDER_DIMENSION;
+    if (scaling == BitmapScale::Original || max_width > MAX_RENDER_DIMENSION) max_width = MAX_RENDER_DIMENSION;
+    if (scaling == BitmapScale::Original || max_height > MAX_RENDER_DIMENSION) max_height = MAX_RENDER_DIMENSION;
 
     auto scaleX = float(max_width) / doc_width;
     auto scaleY = float(max_height) / doc_height;
     auto scale = (scaleX < scaleY) ? scaleX : scaleY;
-    if (!allow_upscale && scale > 1.0f)
+    if (scaling != BitmapScale::Fit && scale > 1.0f)
     {
         scale = 1.0f;
     }

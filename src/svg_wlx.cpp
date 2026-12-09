@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <cmath>
+#include <initializer_list>
 #include <mutex>
 #include <wchar.h>
 
@@ -205,11 +206,7 @@ struct SvgCtxt
                             // the zoom anchor for +/- keyboard zooming
     bool    is_animated;   // file uses SMIL/CSS animation we can't play back
                             // (set once at load; see draw_animated_notice)
-    bool    natural_size;  // true right after (re)loading a file, before any
-                            // explicit zoom/fit action: an image smaller than
-                            // the window is shown at its native pixel size
-                            // instead of stretched to fill the window. F /
-                            // double-click / an explicit zoom step clears this.
+    BitmapScale scaling;   // initial view shrinks to fit only when necessary
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
     bool    checkerboard;
@@ -270,9 +267,13 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     }
     auto target_w = LONG(cx * ctxt->zoom + 0.5f);
     auto target_h = LONG(cy * ctxt->zoom + 0.5f);
-    if (!force && ctxt->bitmap && cx == ctxt->client_cx && cy == ctxt->client_cy
-        && target_w == ctxt->width && target_h == ctxt->height)
+    if (!force && ctxt->bitmap && (ctxt->scaling == BitmapScale::Original
+        || (cx == ctxt->client_cx && cy == ctxt->client_cy
+            && target_w == ctxt->width && target_h == ctxt->height)))
     {
+        ctxt->client_cx = cx;
+        ctxt->client_cy = cy;
+        clamp_pan(ctxt, cx, cy);
         return;
     }
     if (ctxt->bitmap)
@@ -287,7 +288,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         ctxt->width,
         ctxt->height,
         ctxt->checkerboard,
-        !ctxt->natural_size,
+        ctxt->scaling,
         ctxt->dark
         );
     ctxt->client_cx = cx;
@@ -325,15 +326,31 @@ static void notify_fit_state(HWND hwnd, bool fit)
     PostMessage(GetParent(hwnd), WM_COMMAND, MAKELONG(fit ? 1 : 0, itm_fit), (LPARAM)hwnd);
 }
 
-static void reset_to_fit(SvgCtxt* ctxt, HWND hwnd)
+static void reset_zoom(SvgCtxt* ctxt, HWND hwnd, BitmapScale scaling = BitmapScale::Fit)
 {
     ctxt->zoom = 1.0f;
     ctxt->pan_x = 0;
     ctxt->pan_y = 0;
-    ctxt->natural_size = false;
+    ctxt->scaling = scaling;
+    ctxt->wheel_accum = 0;
     render_for_client(ctxt, hwnd, true);
     InvalidateRect(hwnd, nullptr, false);
-    notify_fit_state(hwnd, true);
+    notify_fit_state(hwnd, scaling == BitmapScale::Fit);
+}
+
+static bool copy_image(SvgCtxt* ctxt, HWND hwnd)
+{
+    if (!ctxt || !ctxt->bitmap)
+    {
+        return false;
+    }
+    if (copy_svg_image(hwnd, ctxt->fname, ctxt->width, ctxt->height))
+    {
+        return true;
+    }
+    MessageBoxW(GetAncestor(hwnd, GA_ROOT), L"Could not copy the image to the clipboard.",
+        L"Copy Image", MB_OK | MB_ICONERROR);
+    return false;
 }
 
 static void save_image(const SvgCtxt* ctxt, HWND hwnd)
@@ -457,14 +474,18 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
     const UINT save_command = 1;
     const UINT settings_command = 2;
+    const UINT copy_command = 3;
+    const UINT original_command = 4;
     auto menu = CreatePopupMenu();
     if (!menu)
     {
         return;
     }
 
-    AppendMenuW(menu, MF_STRING | (ctxt->bitmap ? MF_ENABLED : MF_GRAYED),
-        save_command, L"Save &Image As...");
+    auto image_flags = MF_STRING | (ctxt->bitmap ? MF_ENABLED : MF_GRAYED);
+    AppendMenuW(menu, image_flags, original_command, L"&Original Size (1:1)");
+    AppendMenuW(menu, image_flags, copy_command, L"&Copy Image\tCtrl+C");
+    AppendMenuW(menu, image_flags, save_command, L"Save &Image As...");
     AppendMenuW(menu, MF_STRING, settings_command, L"&Settings...");
     auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
         pt.x, pt.y, 0, hwnd, nullptr);
@@ -480,6 +501,14 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     {
         save_image(ctxt, hwnd);
     }
+    else if (command == copy_command)
+    {
+        copy_image(ctxt, hwnd);
+    }
+    else if (command == original_command && ctxt->bitmap)
+    {
+        reset_zoom(ctxt, hwnd, BitmapScale::Original);
+    }
     else if (command == settings_command)
     {
         show_settings(hwnd);
@@ -488,35 +517,37 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 
 ////////////////////////////////////////////////////////////////////////////////
 
-// Small on-screen toolbar (zoom in / zoom out / fit / save / settings),
-// top-right corner, for mouse-only use alongside the wheel/keyboard/drag
-// controls.
+// The toolbar is anchored at the top-right of the viewer.
 static const LONG TOOLBAR_BTN_SIZE   = 28;
 static const LONG TOOLBAR_BTN_GAP    = 4;
 static const LONG TOOLBAR_BTN_MARGIN = 8;
 
-static void get_toolbar_rects(HWND hwnd, RECT& r_zoom_in, RECT& r_zoom_out,
-    RECT& r_fit, RECT& r_save, RECT& r_settings)
+enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_ORIGINAL,
+    ICON_COPY, ICON_SAVE, ICON_SETTINGS, ICON_COUNT };
+
+static RECT toolbar_rect(LONG client_right, ToolbarIcon icon)
 {
-    RECT rc;
-    GetClientRect(hwnd, &rc);
-
-    auto right = rc.right - TOOLBAR_BTN_MARGIN;
-    r_settings = { right - TOOLBAR_BTN_SIZE, TOOLBAR_BTN_MARGIN,
+    auto right = client_right - TOOLBAR_BTN_MARGIN
+        - (ICON_SETTINGS - icon) * (TOOLBAR_BTN_SIZE + TOOLBAR_BTN_GAP);
+    return { right - TOOLBAR_BTN_SIZE, TOOLBAR_BTN_MARGIN,
         right, TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE };
-
-    const LONG step = TOOLBAR_BTN_SIZE + TOOLBAR_BTN_GAP;
-    r_save = r_settings;
-    OffsetRect(&r_save, -step, 0);
-    r_fit = r_settings;
-    OffsetRect(&r_fit, -2 * step, 0);
-    r_zoom_out = r_settings;
-    OffsetRect(&r_zoom_out, -3 * step, 0);
-    r_zoom_in = r_settings;
-    OffsetRect(&r_zoom_in, -4 * step, 0);
 }
 
-enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_SAVE, ICON_SETTINGS };
+static ToolbarIcon toolbar_hit_test(HWND hwnd, POINT pt, bool has_image)
+{
+    RECT client;
+    GetClientRect(hwnd, &client);
+    for (int i = has_image ? ICON_ZOOM_IN : ICON_SETTINGS; i < ICON_COUNT; ++i)
+    {
+        auto icon = static_cast<ToolbarIcon>(i);
+        auto rect = toolbar_rect(client.right, icon);
+        if (PtInRect(&rect, pt))
+        {
+            return icon;
+        }
+    }
+    return ICON_COUNT;
+}
 
 static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const ViewerColors& colors)
 {
@@ -524,84 +555,83 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const 
     auto border = CreatePen(PS_SOLID, 1, colors.border);
     auto old_brush = SelectObject(hdc, bg);
     auto old_pen = SelectObject(hdc, border);
-    Rectangle(hdc, r.left, r.top, r.right, r.bottom);
+    RoundRect(hdc, r.left, r.top, r.right, r.bottom, 6, 6);
 
     SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    auto icon_pen = CreatePen(PS_SOLID, 2, colors.icon);
+    auto icon_pen = CreatePen(PS_SOLID, 1, colors.icon);
     SelectObject(hdc, icon_pen);
 
-    if (icon == ICON_FIT)
+    POINT origin;
+    OffsetViewportOrgEx(hdc, r.left + TOOLBAR_BTN_SIZE / 2, r.top + TOOLBAR_BTN_SIZE / 2, &origin);
+    auto stroke = [hdc](std::initializer_list<POINT> points)
     {
-        // Four corner brackets, suggesting "fit to window".
-        const LONG len = 6, off = 6;
-        MoveToEx(hdc, r.left + off, r.top + off + len, nullptr);
-        LineTo(hdc, r.left + off, r.top + off);
-        LineTo(hdc, r.left + off + len, r.top + off);
+        Polyline(hdc, points.begin(), static_cast<int>(points.size()));
+    };
 
-        MoveToEx(hdc, r.right - off - len, r.top + off, nullptr);
-        LineTo(hdc, r.right - off, r.top + off);
-        LineTo(hdc, r.right - off, r.top + off + len);
-
-        MoveToEx(hdc, r.left + off, r.bottom - off - len, nullptr);
-        LineTo(hdc, r.left + off, r.bottom - off);
-        LineTo(hdc, r.left + off + len, r.bottom - off);
-
-        MoveToEx(hdc, r.right - off - len, r.bottom - off, nullptr);
-        LineTo(hdc, r.right - off, r.bottom - off);
-        LineTo(hdc, r.right - off, r.bottom - off - len);
-    }
-    else if (icon == ICON_SAVE)
+    switch (icon)
     {
-        auto x = (r.left + r.right) / 2;
-        auto y = (r.top + r.bottom) / 2;
-        MoveToEx(hdc, x, y - 8, nullptr);
-        LineTo(hdc, x, y + 3);
-        MoveToEx(hdc, x - 4, y - 1, nullptr);
-        LineTo(hdc, x, y + 3);
-        LineTo(hdc, x + 5, y - 2);
-
-        MoveToEx(hdc, x - 8, y + 3, nullptr);
-        LineTo(hdc, x - 8, y + 8);
-        LineTo(hdc, x + 8, y + 8);
-        LineTo(hdc, x + 8, y + 3);
-    }
-    else if (icon == ICON_SETTINGS)
-    {
-        auto x = (r.left + r.right) / 2;
-        auto y = (r.top + r.bottom) / 2;
-        POINT outline[] = {
-            {-2, -9}, {2, -9}, {3, -6}, {5, -5}, {8, -6}, {9, -3},
-            {7, 0}, {9, 3}, {8, 6}, {5, 5}, {3, 6}, {2, 9},
-            {-2, 9}, {-3, 6}, {-5, 5}, {-8, 6}, {-9, 3}, {-7, 0},
-            {-9, -3}, {-8, -6}, {-5, -5}, {-3, -6}
-        };
-        for (auto& point : outline)
-        {
-            point.x += x;
-            point.y += y;
-        }
-        Polygon(hdc, outline, _countof(outline));
-        Ellipse(hdc, x - 3, y - 3, x + 4, y + 4);
-    }
-    else
-    {
-        // Magnifying glass (circle + handle) with a +/- inside the lens.
-        const LONG radius = 6;
-        auto lens_cx = (r.left + r.right) / 2 - 2;
-        auto lens_cy = (r.top + r.bottom) / 2 - 2;
-        Ellipse(hdc, lens_cx - radius, lens_cy - radius, lens_cx + radius, lens_cy + radius);
-        MoveToEx(hdc, lens_cx + radius - 1, lens_cy + radius - 1, nullptr);
-        LineTo(hdc, lens_cx + radius + 6, lens_cy + radius + 6);
-
-        MoveToEx(hdc, lens_cx - 3, lens_cy, nullptr);
-        LineTo(hdc, lens_cx + 3, lens_cy);
+    case ICON_ZOOM_IN:
+    case ICON_ZOOM_OUT:
+        Ellipse(hdc, -9, -9, 6, 6);
+        stroke({ {3, 5}, {8, 10}, {10, 8}, {5, 3} });
+        stroke({ {-5, -2}, {2, -2} });
         if (icon == ICON_ZOOM_IN)
         {
-            MoveToEx(hdc, lens_cx, lens_cy - 3, nullptr);
-            LineTo(hdc, lens_cx, lens_cy + 3);
+            stroke({ {-2, -5}, {-2, 2} });
         }
+        break;
+
+    case ICON_FIT:
+        stroke({ {-9, -3}, {-9, -8}, {-4, -8} });
+        stroke({ {4, -8}, {9, -8}, {9, -3} });
+        stroke({ {-9, 3}, {-9, 8}, {-4, 8} });
+        stroke({ {4, 8}, {9, 8}, {9, 3} });
+        Rectangle(hdc, -6, -5, 7, 6);
+        stroke({ {-5, 4}, {-1, 0}, {1, 2}, {3, 0}, {6, 3} });
+        break;
+
+    case ICON_ORIGINAL:
+        RoundRect(hdc, -11, -8, 12, 9, 4, 4);
+        stroke({ {-8, -2}, {-5, -4}, {-5, 4} });
+        stroke({ {-7, 4}, {-3, 4} });
+        SetPixelV(hdc, 0, -2, colors.icon);
+        SetPixelV(hdc, 0, 2, colors.icon);
+        stroke({ {3, -2}, {6, -4}, {6, 4} });
+        stroke({ {4, 4}, {8, 4} });
+        break;
+
+    case ICON_COPY:
+        stroke({ {-5, 6}, {-9, 6}, {-9, -10}, {2, -10}, {2, -7} });
+        stroke({ {-5, -6}, {4, -6}, {8, -2}, {8, 10}, {-5, 10}, {-5, -6} });
+        stroke({ {4, -6}, {4, -2}, {8, -2} });
+        stroke({ {-2, 2}, {5, 2} });
+        stroke({ {-2, 5}, {5, 5} });
+        break;
+
+    case ICON_SAVE:
+        stroke({ {-2, -10}, {2, -10}, {2, -1}, {6, -1},
+            {0, 5}, {-6, -1}, {-2, -1}, {-2, -10} });
+        stroke({ {-9, 3}, {-9, 9}, {9, 9}, {9, 3}, {6, 3} });
+        stroke({ {-9, 3}, {-6, 3} });
+        break;
+
+    case ICON_SETTINGS:
+    {
+        const POINT outline[] = {
+            {-2, -10}, {2, -10}, {3, -7}, {5, -6}, {8, -7}, {10, -3},
+            {8, -1}, {8, 1}, {10, 3}, {8, 7}, {5, 6}, {3, 7}, {2, 10},
+            {-2, 10}, {-3, 7}, {-5, 6}, {-8, 7}, {-10, 3}, {-8, 1},
+            {-8, -1}, {-10, -3}, {-8, -7}, {-5, -6}, {-3, -7}
+        };
+        Polygon(hdc, outline, _countof(outline));
+        Ellipse(hdc, -4, -4, 5, 5);
+        break;
+    }
+    case ICON_COUNT:
+        break;
     }
 
+    SetViewportOrgEx(hdc, origin.x, origin.y, nullptr);
     SelectObject(hdc, old_brush);
     SelectObject(hdc, old_pen);
     DeleteObject(bg);
@@ -641,7 +671,8 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
         return;
     }
 
-    if (ctxt->natural_size)
+    auto old_zoom = ctxt->zoom;
+    if (ctxt->scaling != BitmapScale::Fit)
     {
         // Was showing the image at native (unscaled) size rather than
         // ctxt->zoom's usual "fraction of window" meaning. Re-derive the
@@ -652,14 +683,16 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
         auto cy = (ctxt->client_cy > 0) ? ctxt->client_cy : 1;
         auto rx = float(ctxt->width) / float(cx);
         auto ry = float(ctxt->height) / float(cy);
-        ctxt->zoom = (rx > ry) ? rx : ry;
-        ctxt->natural_size = false;
+        old_zoom = (rx > ry) ? rx : ry;
     }
 
-    auto new_zoom = ctxt->zoom * powf(ZOOM_STEP, float(steps));
-    if (new_zoom < ZOOM_MIN) new_zoom = ZOOM_MIN;
-    if (new_zoom > ZOOM_MAX) new_zoom = ZOOM_MAX;
-    if (new_zoom == ctxt->zoom)
+    // At 1:1, very small or large SVGs can start outside the usual fit-relative range.
+    auto min_zoom = (old_zoom < ZOOM_MIN) ? old_zoom : ZOOM_MIN;
+    auto max_zoom = (old_zoom > ZOOM_MAX) ? old_zoom : ZOOM_MAX;
+    auto new_zoom = old_zoom * powf(ZOOM_STEP, float(steps));
+    if (new_zoom < min_zoom) new_zoom = min_zoom;
+    if (new_zoom > max_zoom) new_zoom = max_zoom;
+    if (new_zoom == old_zoom)
     {
         return;
     }
@@ -681,6 +714,7 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
     auto frac_y = float(ctxt->pan_y + anchor_y) / float(ctxt->height);
 
     ctxt->zoom = new_zoom;
+    ctxt->scaling = BitmapScale::Fit;
     render_for_client(ctxt, hwnd, true);
 
     // The letterbox offset can genuinely change between a "fit-to-window"
@@ -707,44 +741,37 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
 // point was over a toolbar button (and the corresponding action was taken).
 static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
-    RECT r_in, r_out, r_fit, r_save, r_settings;
-    get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save, r_settings);
-    if (PtInRect(&r_settings, pt))
+    auto icon = toolbar_hit_test(hwnd, pt, ctxt->bitmap != nullptr);
+    switch (icon)
     {
-        show_settings(hwnd);
-        return true;
+    case ICON_ZOOM_IN:
+    case ICON_ZOOM_OUT:
+    {
+        RECT rc;
+        get_image_area(hwnd, ctxt, rc);
+        POINT center = { (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
+        zoom_by(ctxt, hwnd, icon == ICON_ZOOM_IN ? 1 : -1, center);
+        break;
     }
-    if (!ctxt->bitmap)
-    {
+    case ICON_FIT:
+        reset_zoom(ctxt, hwnd);
+        break;
+    case ICON_ORIGINAL:
+        reset_zoom(ctxt, hwnd, BitmapScale::Original);
+        break;
+    case ICON_COPY:
+        copy_image(ctxt, hwnd);
+        break;
+    case ICON_SAVE:
+        save_image(ctxt, hwnd);
+        break;
+    case ICON_SETTINGS:
+        show_settings(hwnd);
+        break;
+    case ICON_COUNT:
         return false;
     }
-    if (PtInRect(&r_in, pt))
-    {
-        RECT rc;
-        get_image_area(hwnd, ctxt, rc);
-        POINT center = { (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
-        zoom_by(ctxt, hwnd, 1, center);
-        return true;
-    }
-    if (PtInRect(&r_out, pt))
-    {
-        RECT rc;
-        get_image_area(hwnd, ctxt, rc);
-        POINT center = { (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
-        zoom_by(ctxt, hwnd, -1, center);
-        return true;
-    }
-    if (PtInRect(&r_fit, pt))
-    {
-        reset_to_fit(ctxt, hwnd);
-        return true;
-    }
-    if (PtInRect(&r_save, pt))
-    {
-        save_image(ctxt, hwnd);
-        return true;
-    }
-    return false;
+    return true;
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -813,20 +840,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (ctxt)
         {
-            RECT r_in, r_out, r_fit, r_save, r_settings;
-            get_toolbar_rects(hwnd, r_in, r_out, r_fit, r_save, r_settings);
-            if (ctxt->bitmap)
+            for (int i = ctxt->bitmap ? ICON_ZOOM_IN : ICON_SETTINGS; i < ICON_COUNT; ++i)
             {
-                draw_toolbar_button(hdc, r_in, ICON_ZOOM_IN, colors);
-                draw_toolbar_button(hdc, r_out, ICON_ZOOM_OUT, colors);
-                draw_toolbar_button(hdc, r_fit, ICON_FIT, colors);
-                draw_toolbar_button(hdc, r_save, ICON_SAVE, colors);
-                if (ctxt->is_animated)
-                {
-                    draw_animated_notice(hdc, hwnd, colors.notice);
-                }
+                auto icon = static_cast<ToolbarIcon>(i);
+                draw_toolbar_button(hdc, toolbar_rect(rc.right, icon), icon, colors);
             }
-            draw_toolbar_button(hdc, r_settings, ICON_SETTINGS, colors);
+            if (ctxt->bitmap && ctxt->is_animated)
+            {
+                draw_animated_notice(hdc, hwnd, colors.notice);
+            }
         }
         EndPaint(hwnd, &ps);
         return 0;
@@ -944,7 +966,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
             if (!try_toolbar_click(ctxt, hwnd, pt))
             {
-                reset_to_fit(ctxt, hwnd);
+                reset_zoom(ctxt, hwnd);
             }
         }
         return 0;
@@ -964,9 +986,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_KEYDOWN:
+        if (ctxt && wp == 'C' && GetKeyState(VK_CONTROL) < 0)
+        {
+            copy_image(ctxt, hwnd);
+            return 0;
+        }
         if (ctxt && (wp == 'F' || wp == 'f'))
         {
-            reset_to_fit(ctxt, hwnd);
+            reset_zoom(ctxt, hwnd);
             return 0;
         }
         if (ctxt
@@ -1082,7 +1109,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         ctxt->zoom = 1.0f;
         ctxt->pan_x = 0;
         ctxt->pan_y = 0;
-        ctxt->natural_size = true;
+        ctxt->scaling = BitmapScale::ShrinkOnly;
         ctxt->tc_dark = (flags & lcp_darkmode) != 0;
         const auto settings = display_settings().load();
         ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
@@ -1158,7 +1185,7 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
     ctxt->zoom = 1.0f;  // new file: reset zoom/pan to natural size (until F)
     ctxt->pan_x = 0;
     ctxt->pan_y = 0;
-    ctxt->natural_size = true;
+    ctxt->scaling = BitmapScale::ShrinkOnly;
     ctxt->tc_dark = (flags & lcp_darkmode) != 0;
     const auto settings = display_settings().load();
     ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
@@ -1193,6 +1220,11 @@ PLUGIN_API int WINAPI ListLoadNext(HWND parent, HWND svg_wnd, PSTR fname, int fl
 
 PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
 {
+    if (Command == lc_copy)
+    {
+        return copy_image(get_ctxt(ListWin), ListWin) ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
+    }
+
     // Total Commander's own Lister frame owns the F key / "Fit image to
     // window" menu checkbox for image viewers - it is never delivered to us
     // as a raw WM_KEYDOWN. Instead Lister toggles its own menu state and
@@ -1214,7 +1246,7 @@ PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
             }
             else if (Parameter & lcp_fittowindow)
             {
-                reset_to_fit(ctxt, ListWin);
+                reset_zoom(ctxt, ListWin);
             }
         }
     }

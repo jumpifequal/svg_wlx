@@ -7,7 +7,7 @@
 #define IDC_COLOR_THEME     1001
 #define IDC_CHECKERBOARD    1002
 
-#define VER_FILEVERSION                 2,2,0,0
-#define VER_FILEVERSION_STR             "2.2.0\0"
+#define VER_FILEVERSION                 2,3,0,0
+#define VER_FILEVERSION_STR             "2.3.0\0"
 #define VER_PRODUCTVERSION              VER_FILEVERSION
 #define VER_PRODUCTVERSION_STR          VER_FILEVERSION_STR

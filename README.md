@@ -31,9 +31,9 @@ Features
   not just basic shapes.
 - Interactive **zoom and pan**: mouse wheel or **+**/**-** to zoom
   (10%-800%, centered on the cursor), click-and-drag to pan, on-screen
-  zoom/fit buttons, **F** or double-click to reset to fit-to-window. An
-  SVG smaller than the window opens at its native size instead of being
-  stretched.
+  zoom/fit buttons, **F** or double-click to fit the image to the window.
+  Use the **1:1** toolbar button or right-click and choose **Original Size**
+  to return to the SVG's native pixel size. Smaller SVGs open at that size.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
 - Click the **Settings** gear next to **Save**, or choose **Settings** from
@@ -43,6 +43,9 @@ Features
 - Use the **Save** toolbar button or right-click and choose **Save Image As**
   to export the full image at the current zoom. PNG is the default and
   preserves transparency. JPEG uses a white background.
+- Use the **Copy** toolbar button, **Ctrl+C**, or **Copy Image** in the
+  right-click menu to copy the full image at the current zoom. The clipboard
+  bitmap carries transparency for apps that support it.
 - Detects SMIL/CSS-animated SVGs and shows a small notice that only the
   first frame is displayed, rather than silently freezing the animation.
 - Stays sharp across window resizes and DPI changes — it re-rasterizes
@@ -50,7 +53,9 @@ Features
 - Both binaries are statically linked with no runtime dependencies beyond
   standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`, `COMDLG32`, `ADVAPI32`).
 
-![Transparent SVG over a checkerboard in Total Commander's Lister, with Save and the Settings gear visible](samples/screenshot-checkerboard-transparency.png)
+![Updated toolbar in light and dark themes, showing zoom, fit, original size, copy, save, and settings](samples/screenshot-toolbar-themes.png)
+
+![Transparent SVG over a checkerboard in Total Commander's Lister](samples/screenshot-checkerboard-transparency.png)
 
 
 Installation

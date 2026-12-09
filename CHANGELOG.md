@@ -1,5 +1,11 @@
 # Changelog
 
+## v2.3.0 - Copy images and reset zoom to original size
+
+* Copy the full rendered SVG at its current zoom with **Ctrl+C**, **Copy Image** in the right-click menu, or the toolbar button. The bitmap includes areas outside the viewport and preserves transparency in apps that support it.
+* Use **1:1** in the toolbar or **Original Size** in the right-click menu to reset zoom and pan to the SVG's native pixel size. **F** and double-click still fit the image to the window.
+* Redesigned the toolbar icons with clearer outlines and more detail in light and dark themes.
+
 ## v2.2.0 - Save images and choose a viewer theme
 
 * Added a **Save** toolbar button and a **Save Image As** right-click action. Both export the full SVG at the current zoom. PNG is the default and preserves transparency. JPEG uses a white background.

@@ -20,7 +20,8 @@ Contents of this package
 | `svg_wlx.wlx64`                   | 64-bit plugin binary (for 64-bit Total Commander) |
 | `svg_wlx.ini`                  | Optional settings file (see "Configuration" below)|
 | `pluginst.inf`                | Install descriptor (enables drag-and-drop install)|
-| `README.md`                   | Project README                                    |
+| `README.md`                   | Installation and usage guide                     |
+| `CHANGELOG.md`                | Release history                                  |
 | `LICENSE`                     | svg_wlx license (MIT)                             |
 | `THIRD_PARTY_NOTICES.md`      | Licenses of statically-linked third-party code    |
 
@@ -81,10 +82,21 @@ Zoom and pan
 - **On-screen buttons** (top-right corner: zoom in, zoom out, fit) give
   the same controls without a keyboard or wheel.
 - **F key** or **double-click** resets zoom/pan to fit-to-window.
+- **1:1** in the toolbar or **Original Size** in the right-click menu resets
+  zoom and pan to the SVG's native pixel size.
 - The mouse cursor becomes an **open hand** while hovering over a
   zoomed-in image (signaling it can be dragged) and a **closed hand**
   while actively dragging it — the typical pan-cursor convention.
-- Zoom and pan also reset to fit-to-window whenever a new file is loaded.
+- Loading a new file resets zoom and pan. Smaller SVGs open at their
+  native pixel size.
+
+Copy an image
+-------------
+
+Use **Ctrl+C**, the **Copy** toolbar button, or **Copy Image** in the
+right-click menu. The clipboard receives the full rendered image at the
+current zoom, including areas outside the viewport. Apps that support
+transparent clipboard images can preserve its alpha channel.
 
 Save an image
 -------------
