@@ -1,16 +1,19 @@
 #include <windows.h>
 #include "resource.h"
 
-IDD_VIEWER_SETTINGS DIALOGEX 0, 0, 206, 80
+IDD_VIEWER_SETTINGS DIALOGEX 0, 0, 206, 100
 STYLE DS_SETFONT | DS_MODALFRAME | DS_CENTER | WS_POPUP | WS_CAPTION | WS_SYSMENU
 CAPTION "SVG Viewer Settings"
 FONT 9, "Segoe UI"
 BEGIN
     LTEXT           "&Color theme", -1, 10, 13, 61, 10
     COMBOBOX        IDC_COLOR_THEME, 74, 10, 122, 70, CBS_DROPDOWNLIST | WS_VSCROLL | WS_TABSTOP
-    AUTOCHECKBOX    "Show &checkerboard behind transparent areas", IDC_CHECKERBOARD, 10, 32, 186, 12
-    DEFPUSHBUTTON   "OK", IDOK, 86, 56, 52, 14
-    PUSHBUTTON      "Cancel", IDCANCEL, 144, 56, 52, 14
+    LTEXT           "&Initial zoom", -1, 10, 33, 61, 10
+    EDITTEXT        IDC_STARTUP_ZOOM, 74, 30, 30, 14, ES_AUTOHSCROLL | ES_NUMBER
+    LTEXT           "% of fit (10-800)", -1, 109, 33, 88, 10
+    AUTOCHECKBOX    "Show &checkerboard behind transparent areas", IDC_CHECKERBOARD, 10, 51, 186, 12
+    DEFPUSHBUTTON   "OK", IDOK, 86, 76, 52, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 144, 76, 52, 14
 END
 
 IDC_CLOSED_HAND CURSOR "res\\closed_hand.cur"

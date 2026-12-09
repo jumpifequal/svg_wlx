@@ -43,11 +43,13 @@ flattens transparent SVGs onto solid white.
 |-------------------------------|-----------|------------------------------------------------------------------------|
 | `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
 | `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
+| `StartupZoom` | `90` | Initial zoom for newly opened SVGs, as a whole percentage of fit-to-window from 10 to 800. |
 
 Click the **Settings** gear beside **Save**, or right-click the preview
-and choose **Settings**. Select a color theme and choose whether to show
-the checkerboard. **OK** saves both settings to `svg_wlx.ini` and applies
-them immediately. **Cancel** discards your changes.
+and choose **Settings**. You can set the theme, initial zoom, and
+checkerboard. **OK** saves the settings to `svg_wlx.ini`. Theme and
+checkerboard changes apply immediately. **Initial zoom** applies when
+you open or switch to another drawing. **Cancel** discards your changes.
 Older configurations may still contain `TransparentBackgroundColor`.
 The selected theme now provides the transparency background.
 
@@ -55,10 +57,12 @@ The selected theme now provides the transparency background.
 Installation
 ------------
 
-**Drag-and-drop (recommended):** drag this `.zip` onto the Total Commander
-window and confirm the plugin install prompt. Total Commander will pick
+**Automatic installation:** open this `.zip` inside Total Commander and
+confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
+
+Select an SVG and use **F3** for Lister or **Ctrl+Q** for Quick View.
 
 **Manual:** copy `svg_wlx.wlx`/`svg_wlx.wlx64` into a folder (e.g.
 `%COMMANDER_PATH%\Plugins\wlx\svg_wlx\`), then in Total Commander go to
@@ -86,8 +90,8 @@ Zoom and pan
 - The mouse cursor becomes an **open hand** while hovering over a
   zoomed-in image (signaling it can be dragged) and a **closed hand**
   while actively dragging it — the typical pan-cursor convention.
-- Drawings open centered at **90% of fit-to-window**. Switching files starts
-  the new drawing at the same scale.
+- Drawings open at **90% of fit-to-window** by default. Opening or switching
+  files uses the percentage set in **Initial zoom**.
 
 Copy an image
 -------------
@@ -103,7 +107,9 @@ Animated SVGs
 The viewer plays SMIL and CSS animations when WebView2 is available. Use
 the **Pause/Play** toolbar button, the right-click menu, or **Space** with
 the viewer focused. While paused, **Copy** and **Save** capture the full
-current frame. File-list thumbnails remain static.
+current frame. File-list thumbnails remain static. The animation player
+allows declarative animation and embedded assets, with scripts and external
+resources blocked.
 
 Save an image
 -------------
@@ -125,10 +131,9 @@ of real-world SVGs (icon sets with text labels, diagrams, illustrations
 using clip/mask/pattern) rendered incorrectly or with content silently
 missing.
 
-This fork replaces NanoSVG with [LunaSVG](https://github.com/sammycage/lunasvg)
-(and its bundled [PlutoVG](https://github.com/sammycage/plutovg) rasterizer),
-both statically linked in — no new runtime dependency, no external DLL, no
-subprocess. This adds support for:
+This fork uses [LunaSVG](https://github.com/sammycage/lunasvg) and the bundled
+[PlutoVG](https://github.com/sammycage/plutovg) rasterizer for static rendering.
+Both are linked into the plugin. The static renderer supports:
 
 - **Text** (`<text>`, `<tspan>`) — rendered with real system fonts
 - **`<use>` / `<symbol>`** — element reuse/instancing
@@ -139,18 +144,13 @@ subprocess. This adds support for:
   inline `style=` attributes
 - **Embedded `<image>`** — raster images referenced from SVG
 
-The one remaining gap is `<filter>` (`feGaussianBlur`, `feDropShadow`,
-etc.) — not yet supported by LunaSVG upstream. This was already
-unsupported before this fork (NanoSVG never had it either), so it is not a
-regression, just a known limitation. SVGs using filters will still render
-their base shapes/colors, just without the filter effect applied.
+The bundled LunaSVG version skips `<filter>` effects such as
+`feGaussianBlur` and `feDropShadow`. The base shapes and colors still
+render in the static viewer.
 
-**Known pre-existing limitation, unchanged by this fork:** the plugin
-advertises `.svgz` (gzip-compressed SVG) support via its file-type
-detection string, but nothing in the code actually gzip-decompresses the
-file before parsing — this was already the case before this fork. A
-`.svgz` file will currently just fail to load ("SVG unavailable") rather
-than render. Plain `.svg` files are unaffected.
+The installer and Lister detection register plain `.svg` files.
+Decompress gzip-compressed `.svgz` files to `.svg` before opening them
+with the plugin.
 
 **Animation playback:** version 2.4.0 uses the optional WebView2 Runtime
 for SMIL and CSS playback. LunaSVG provides the static preview when playback

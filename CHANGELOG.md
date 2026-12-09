@@ -4,11 +4,12 @@
 
 ### Viewer controls
 
-* Drawings open centered at **90% of fit-to-window**, including small SVGs.
+* Drawings open at **90% of fit-to-window** by default, including small SVGs. **Initial zoom** in Settings accepts 10% to 800% and applies to newly opened drawings.
 * Reduced flicker during panning and resizing by drawing the image and toolbar together. Animated previews skip redundant updates during dragging.
 * **Copy Image** copies the full rendered SVG at the current zoom, including areas outside the viewport. Use **Ctrl+C**, the toolbar button, or the right-click menu. The clipboard bitmap preserves transparency in compatible apps.
 * **Original Size (1:1)** resets zoom and pan to the SVG's native pixel size. Use the toolbar or the right-click menu. **F** and double-click fit the image to the window.
 * Toolbar icons have clearer outlines and more detail in both light and dark themes.
+* Total Commander installation and file detection register plain `.svg` files. Gzip-compressed `.svgz` files require decompression before viewing.
 
 ### Animated SVGs
 
@@ -16,6 +17,7 @@
 * **Pause and resume** with **Space** while the viewer has focus, the toolbar button, or the right-click menu.
 * **Copy and Save** are available while the animation is paused. They capture the full current frame, including areas outside the viewport. Clipboard and PNG output retain transparency.
 * Added [CSS animation](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/css-animation.svg) and [svgShadow animated](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/svgShadow%20animated.svg) samples.
+* Added [bouncing-circles.svgz](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/bouncing-circles.svgz) as a compressed SMIL test fixture.
 
 ## v2.3.0 - Copy images and reset zoom to original size
 

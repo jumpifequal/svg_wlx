@@ -6,6 +6,7 @@
 #define IDD_VIEWER_SETTINGS 103
 #define IDC_COLOR_THEME     1001
 #define IDC_CHECKERBOARD    1002
+#define IDC_STARTUP_ZOOM    1003
 
 #define VER_FILEVERSION                 2,4,0,0
 #define VER_FILEVERSION_STR             "2.4.0\0"

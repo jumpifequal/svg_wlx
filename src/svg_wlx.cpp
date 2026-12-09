@@ -49,15 +49,34 @@ static bool settings_path(WCHAR (&path)[MAX_PATH])
 
 enum class ColorTheme : UINT { Windows, Light, Dark, TotalCommander };
 
+static constexpr WORD ZOOM_MIN_PERCENT = 10;
+static constexpr WORD ZOOM_MAX_PERCENT = 800;
+static constexpr WORD DEFAULT_STARTUP_ZOOM = 90;
+
 struct DisplaySettings
 {
     ColorTheme theme = ColorTheme::Windows;
     bool checkerboard = true;
+    WORD startup_zoom = DEFAULT_STARTUP_ZOOM;
 };
 
 static constexpr PCWSTR THEME_LABELS[] = {
     L"Follow Windows", L"Always light", L"Always dark", L"Follow Total Commander"
 };
+
+static WORD parse_startup_zoom(PCWSTR text)
+{
+    unsigned value = 0;
+    for (auto digit = text; *digit; ++digit)
+    {
+        if (*digit < L'0' || *digit > L'9')
+            return 0;
+        value = value * 10 + (*digit - L'0');
+        if (value > ZOOM_MAX_PERCENT)
+            return 0;
+    }
+    return value >= ZOOM_MIN_PERCENT ? static_cast<WORD>(value) : 0;
+}
 
 static DisplaySettings load_display_settings()
 {
@@ -69,11 +88,17 @@ static DisplaySettings load_display_settings()
     }
 
     result.checkerboard = GetPrivateProfileIntW(L"Display", L"Checkerboard", 1, path) != 0;
-    WCHAR value[4];
+    WCHAR value[16];
     if (GetPrivateProfileStringW(L"Display", L"colorTheme", L"0", value, _countof(value), path) == 1
         && value[0] >= L'0' && value[0] <= L'3')
     {
         result.theme = static_cast<ColorTheme>(value[0] - L'0');
+    }
+    auto length = GetPrivateProfileStringW(L"Display", L"StartupZoom", L"", value, _countof(value), path);
+    if (length < _countof(value) - 1)
+    {
+        if (auto zoom = parse_startup_zoom(value))
+            result.startup_zoom = zoom;
     }
     return result;
 }
@@ -94,18 +119,35 @@ static bool save_display_settings(DisplaySettings settings)
     {
         return false;
     }
-    WCHAR previous_theme[32];
-    auto had_theme = GetPrivateProfileStringW(L"Display", L"colorTheme", nullptr,
-        previous_theme, _countof(previous_theme), path) != 0;
     WCHAR theme[] = { static_cast<WCHAR>(L'0' + static_cast<UINT>(settings.theme)), L'\0' };
-    if (!WritePrivateProfileStringW(L"Display", L"colorTheme", theme, path))
+    WCHAR zoom[4];
+    swprintf_s(zoom, L"%u", static_cast<unsigned>(settings.startup_zoom));
+    struct SettingEntry
     {
-        return false;
-    }
-    if (!WritePrivateProfileStringW(L"Display", L"Checkerboard", settings.checkerboard ? L"1" : L"0", path))
+        PCWSTR key;
+        PCWSTR value;
+        WCHAR previous[32] = {};
+        bool had_value = false;
+    };
+    SettingEntry entries[] = {
+        { L"colorTheme", theme },
+        { L"Checkerboard", settings.checkerboard ? L"1" : L"0" },
+        { L"StartupZoom", zoom }
+    };
+    for (auto& entry : entries)
     {
-        WritePrivateProfileStringW(L"Display", L"colorTheme", had_theme ? previous_theme : nullptr, path);
-        return false;
+        entry.had_value = GetPrivateProfileStringW(L"Display", entry.key, nullptr,
+            entry.previous, _countof(entry.previous), path) != 0;
+        if (!WritePrivateProfileStringW(L"Display", entry.key, entry.value, path))
+        {
+            for (auto* saved = &entry; saved != entries;)
+            {
+                --saved;
+                WritePrivateProfileStringW(L"Display", saved->key,
+                    saved->had_value ? saved->previous : nullptr, path);
+            }
+            return false;
+        }
     }
     display_settings().store(settings);
     return true;
@@ -186,10 +228,9 @@ static HCURSOR open_hand_cursor()
 
 ////////////////////////////////////////////////////////////////////////////////
 
-static const float ZOOM_MIN  = 0.1f;
-static const float ZOOM_MAX  = 8.0f;
+static const float ZOOM_MIN  = ZOOM_MIN_PERCENT / 100.0f;
+static const float ZOOM_MAX  = ZOOM_MAX_PERCENT / 100.0f;
 static const float ZOOM_STEP = 1.1f;  // multiplier per wheel notch / +- press
-static const float STARTUP_ZOOM = 0.9f;
 static const UINT_PTR COLOR_THEME_TIMER = 1;
 
 class PaintBuffer
@@ -635,6 +676,7 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
             SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         }
         SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_SETCURSEL, static_cast<WPARAM>(settings.theme), 0);
+        SetDlgItemInt(dialog, IDC_STARTUP_ZOOM, settings.startup_zoom, FALSE);
         CheckDlgButton(dialog, IDC_CHECKERBOARD, settings.checkerboard ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
     }
@@ -649,8 +691,20 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
             {
                 return TRUE;
             }
+            WCHAR text[16];
+            auto length = GetDlgItemTextW(dialog, IDC_STARTUP_ZOOM, text, _countof(text));
+            auto zoom = length < _countof(text) - 1 ? parse_startup_zoom(text) : 0;
+            if (!zoom)
+            {
+                MessageBoxW(dialog, L"Enter an initial zoom from 10 to 800.",
+                    L"SVG Viewer Settings", MB_OK | MB_ICONWARNING);
+                auto edit = GetDlgItem(dialog, IDC_STARTUP_ZOOM);
+                SetFocus(edit);
+                SendMessageW(edit, EM_SETSEL, 0, -1);
+                return TRUE;
+            }
             DisplaySettings settings{ static_cast<ColorTheme>(selected),
-                IsDlgButtonChecked(dialog, IDC_CHECKERBOARD) == BST_CHECKED };
+                IsDlgButtonChecked(dialog, IDC_CHECKERBOARD) == BST_CHECKED, static_cast<WORD>(zoom) };
             if (!save_display_settings(settings))
             {
                 MessageBoxW(dialog, L"Could not save your settings to svg_wlx.ini.",
@@ -1359,7 +1413,7 @@ PLUGIN_API void WINAPI ListGetDetectString(PSTR detect_str, int maxlen)
     {
         return;
     }
-    static const CHAR ds[] = "EXT=\"SVG\" | EXT=\"SVGZ\"";
+    static const CHAR ds[] = "EXT=\"SVG\"";
     strncpy(detect_str, ds, maxlen - 1);
     detect_str[maxlen - 1] = '\0';
 }
@@ -1423,15 +1477,15 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         );
     if (hwnd)
     {
+        const auto settings = display_settings().load();
         ctxt->bitmap = nullptr;
         ctxt->client_cx = 0;
         ctxt->client_cy = 0;
-        ctxt->zoom = STARTUP_ZOOM;
+        ctxt->zoom = settings.startup_zoom / 100.0f;
         ctxt->pan_x = 0;
         ctxt->pan_y = 0;
         ctxt->scaling = BitmapScale::Fit;
         ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-        const auto settings = display_settings().load();
         ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
         ctxt->checkerboard = settings.checkerboard;
         ctxt->wheel_accum = 0;
@@ -1454,7 +1508,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         // here - matches the pattern used by GPXLister.cpp (a sibling WLX
         // plugin, read-only reference), which sets focus right after create.
         SetFocus(hwnd);
-        notify_fit_state(hwnd, false);
+        notify_fit_state(hwnd, settings.startup_zoom == 100);
     }
     else
     {
@@ -1500,19 +1554,19 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
         return LISTPLUGIN_ERROR;
     }
 
+    const auto settings = display_settings().load();
     wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
     open_animation(ctxt, svg_wnd);
-    ctxt->zoom = STARTUP_ZOOM;
+    ctxt->zoom = settings.startup_zoom / 100.0f;
     ctxt->pan_x = 0;
     ctxt->pan_y = 0;
     ctxt->scaling = BitmapScale::Fit;
     ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-    const auto settings = display_settings().load();
     ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
     ctxt->checkerboard = settings.checkerboard;
     render_for_client(ctxt, svg_wnd, true);
     InvalidateRect(svg_wnd, nullptr, false);
-    notify_fit_state(svg_wnd, false);
+    notify_fit_state(svg_wnd, settings.startup_zoom == 100);
     return ctxt->bitmap ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
 }
 

@@ -33,14 +33,15 @@ Features
   (10%-800%, centered on the cursor), click-and-drag to pan, on-screen
   zoom/fit buttons, **F** or double-click to fit the image to the window.
   Use the **1:1** toolbar button or right-click and choose **Original Size**
-  to return to the SVG's native pixel size. Drawings open at **90% of
-  fit-to-window**, with room around the image.
+  to return to the SVG's native pixel size.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
 - Click the **Settings** gear next to **Save**, or choose **Settings** from
   the right-click menu. The dialog lets you follow Windows (the default),
   follow Total Commander, or always use light or dark colors. You can also
-  toggle the checkerboard. **OK** saves both settings to `svg_wlx.ini`.
+  toggle the checkerboard and set **Initial zoom** from 10% to 800% of
+  fit-to-window. The default is **90%**. **OK** saves the settings to
+  `svg_wlx.ini`, and the zoom applies to the next drawing you open.
 - Use the **Save** toolbar button or right-click and choose **Save Image As**
   to export the full image at the current zoom. PNG is the default and
   preserves transparency. JPEG uses a white background.
@@ -50,15 +51,12 @@ Features
 - Plays SMIL and CSS animations with the optional Microsoft Edge WebView2
   Runtime. Press **Space** with the viewer focused, use the **Pause/Play**
   toolbar button, or open the right-click menu.
-  **Copy** and **Save** capture the full current frame while paused.
+  Pause playback to enable **Copy** and **Save** for the full current frame.
   The viewer shows a static preview when playback is unavailable.
   Try [SMIL](samples/bouncing-circles.svg), [CSS](samples/css-animation.svg),
   or [svgShadow animated](samples/svgShadow%20animated.svg).
 - Stays sharp across window resizes and DPI changes — it re-rasterizes
   the vector source at the new size instead of stretching a fixed bitmap.
-- Both binaries are statically linked with no runtime dependencies beyond
-  standard Windows DLLs for static viewing. Animation playback uses an
-  installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
 In each screenshot, the top row shows an animation playing and the bottom
 row shows it paused, with Copy and Save enabled.
@@ -69,16 +67,30 @@ row shows it paused, with Copy and Save enabled.
 
 ![Transparent SVG over a checkerboard in Total Commander's Lister](samples/screenshot-checkerboard-transparency.png)
 
+### Rendering limits
+
+- The bundled static renderer skips SVG filter effects such as Gaussian
+  blur and drop shadows. File-list thumbnails use the static renderer and
+  flatten transparency onto white.
+- Animated previews use the optional
+  [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
+  for declarative animation. Scripts in SVGs and external resources are
+  blocked.
+- The plugin registers plain `.svg` files with Total Commander.
+  [bouncing-circles.svgz](samples/bouncing-circles.svgz) is a compressed SMIL
+  test fixture. Viewing it requires decompressing it to `.svg` first.
+
 
 Installation
 ------------
 
-Download the install ZIP from the [latest GitHub release](https://github.com/jumpifequal/svg_wlx/releases/latest)
-and drag it onto the Total Commander window. The ZIP includes both the
-32-bit and 64-bit plugins. See
-[DIST_README.md](DIST_README.md#installation) for details, and
-[DIST_README.md](DIST_README.md#configuration) for the optional
-`svg_wlx.ini` settings.
+Open the ZIP from the [latest GitHub release](https://github.com/jumpifequal/svg_wlx/releases/latest)
+inside Total Commander and confirm the installer. The ZIP includes the
+32-bit and 64-bit plugins.
+
+Select an SVG and press **F3** to open Lister or **Ctrl+Q** for Quick View.
+See the [installation guide](DIST_README.md#installation) for manual setup
+and [configuration](DIST_README.md#configuration) for the INI keys.
 
 
 Building from source
@@ -93,7 +105,8 @@ For animation support, extract the
 into `build/deps/Microsoft.Web.WebView2.1.0.3537.50`. MSBuild detects the SDK
 there. On the command line, `/p:WebView2SdkDir=<path>` points to another
 extracted copy, and `/p:EnableWebView2=false` builds the static viewer.
-The loader is statically linked into both plugin binaries.
+Animation-enabled builds statically link the WebView2 loader into both
+plugin binaries. Static viewing uses standard Windows DLLs.
 
 
 Credits and license
