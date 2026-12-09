@@ -21,9 +21,7 @@ bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height);
 bool copy_animation_frame(HWND owner, const BYTE* png, size_t size);
 bool save_animation_frame(PCWSTR destination, const BYTE* png, size_t size, bool jpeg);
 
-// True if the file's raw markup uses any SMIL or CSS animation construct
-// (LunaSVG has no animation support and silently renders a static first
-// frame regardless - this is only for deciding whether to say so).
+// True if SVG or SVGZ markup uses a declarative SMIL or CSS animation construct.
 bool svg_file_has_animation(PCWSTR fname);
 
 ////////////////////////////////////////////////////////////////////////////////

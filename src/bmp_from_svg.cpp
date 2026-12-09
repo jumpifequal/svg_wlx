@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "bmp_from_svg.h"
+#include "svg_source.h"
 
 #include "lunasvg.h"
 #include "plutovg.h"
@@ -14,50 +15,6 @@
 // with the zoom feature's up-to-8x multiplier on a maximized window could
 // drive renderToBitmap()/CreateDIBSection() toward multi-gigabyte allocations.
 static const LONG MAX_RENDER_DIMENSION = 8192;
-
-////////////////////////////////////////////////////////////////////////////////
-
-static char* read_file(PCWSTR fname, DWORD& size)
-{
-    char* buf = nullptr;
-    size = 0;
-    auto hdl = CreateFile(
-        fname,
-        GENERIC_READ,
-        FILE_SHARE_READ,
-        nullptr,
-        OPEN_EXISTING,
-        0,
-        nullptr
-        );
-    if (hdl != INVALID_HANDLE_VALUE)
-    {
-        auto file_size = GetFileSize(hdl, nullptr);
-        if (file_size != 0 && file_size != INVALID_FILE_SIZE)
-        {
-            buf = static_cast<char*>(malloc(file_size));
-            if (buf)
-            {
-                DWORD bytes_read = 0;
-                // Use the actual bytes transferred, not the pre-read file_size:
-                // if the file is truncated by another process between GetFileSize
-                // and here, trusting file_size would tell the caller (and the SVG
-                // parser) that uninitialized tail bytes of buf are valid content.
-                if (ReadFile(hdl, buf, file_size, &bytes_read, nullptr))
-                {
-                    size = bytes_read;
-                }
-                else
-                {
-                    free(buf);
-                    buf = nullptr;
-                }
-            }
-        }
-        CloseHandle(hdl);
-    }
-    return buf;
-}
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -102,12 +59,7 @@ static bool contains_ci(const char* data, DWORD len, const char* needle)
     return false;
 }
 
-// True if the raw markup uses any SMIL (<animate>/<animateTransform>/
-// <animateMotion>/<animateColor>/<set>) or CSS (@keyframes, animation:/
-// animation-name:) animation construct. LunaSVG has no animation support at
-// all - it silently drops every element/property above rather than erroring
-// on it - so the plugin renders a static first frame either way; this is
-// only used to decide whether to tell the user that's what happened.
+// Detect declarative SMIL and CSS constructs to select the animation viewer.
 static bool svg_source_has_animation(const char* data, DWORD len)
 {
     if (contains_ci(data, len, "<animate"))  // covers the whole animate* family
@@ -151,55 +103,28 @@ static bool svg_source_has_animation(const char* data, DWORD len)
 
 bool svg_file_has_animation(PCWSTR fname)
 {
-    DWORD size = 0;
-    auto* buf = read_file(fname, size);
-    if (!buf)
-    {
-        return false;
-    }
-
-    auto* content = buf;
-    auto content_size = size;
-    if (content_size >= 3
-        && BYTE(content[0]) == 0xEF && BYTE(content[1]) == 0xBB && BYTE(content[2]) == 0xBF)
-    {
-        content += 3;
-        content_size -= 3;
-    }
-
-    auto result = svg_source_has_animation(content, content_size);
-    free(buf);
-    return result;
+    const auto bytes = read_svg_source(fname);
+    return !bytes.empty()
+        && svg_source_has_animation(reinterpret_cast<const char*>(bytes.data()), static_cast<DWORD>(bytes.size()));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 static std::unique_ptr<lunasvg::Document> load_svg(PCWSTR fname)
 {
-    DWORD size = 0;
-    auto* buf = read_file(fname, size);
-    if (!buf)
-    {
+    const auto bytes = read_svg_source(fname);
+    if (bytes.empty())
         return nullptr;
-    }
 
-    // Skip a leading UTF-8 BOM (EF BB BF) - some SVG exporters emit one, and
-    // LunaSVG's parser expects the very first byte to be '<', so a BOM left
-    // in place makes it reject the entire document (every element, not just
-    // the offending bytes) with no way to tell that from any other parse
-    // failure.
-    auto* content = buf;
-    auto content_size = size;
-    if (content_size >= 3
-        && BYTE(content[0]) == 0xEF && BYTE(content[1]) == 0xBB && BYTE(content[2]) == 0xBF)
+    // LunaSVG expects markup rather than a UTF-8 byte order mark.
+    auto* content = reinterpret_cast<const char*>(bytes.data());
+    auto size = bytes.size();
+    if (size >= 3 && bytes[0] == 0xEF && bytes[1] == 0xBB && bytes[2] == 0xBF)
     {
         content += 3;
-        content_size -= 3;
+        size -= 3;
     }
-
-    auto doc = lunasvg::Document::loadFromData(content, content_size);
-    free(buf);
-    return doc;
+    return lunasvg::Document::loadFromData(content, size);
 }
 
 template<typename Encode>

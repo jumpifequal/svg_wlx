@@ -1413,7 +1413,7 @@ PLUGIN_API void WINAPI ListGetDetectString(PSTR detect_str, int maxlen)
     {
         return;
     }
-    static const CHAR ds[] = "EXT=\"SVG\"";
+    static const CHAR ds[] = "EXT=\"SVG\" | EXT=\"SVGZ\"";
     strncpy(detect_str, ds, maxlen - 1);
     detect_str[maxlen - 1] = '\0';
 }

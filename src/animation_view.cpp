@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "animation_view.h"
+#include "svg_source.h"
 
 #ifdef SVG_WLX_WEBVIEW2
 
@@ -73,28 +74,6 @@ constexpr PCWSTR VIEWER_SCRIPT = LR"JS((() => {
     };
     return true;
 })())JS";
-
-std::vector<BYTE> read_source(PCWSTR path)
-{
-    auto file = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ, nullptr,
-        OPEN_EXISTING, FILE_FLAG_SEQUENTIAL_SCAN, nullptr);
-    if (file == INVALID_HANDLE_VALUE)
-        return {};
-    LARGE_INTEGER size;
-    std::vector<BYTE> bytes;
-    if (GetFileSizeEx(file, &size) && size.QuadPart > 0 && size.QuadPart <= 32 * 1024 * 1024)
-    {
-        bytes.resize(static_cast<size_t>(size.QuadPart));
-        DWORD read;
-        if (!ReadFile(file, bytes.data(), static_cast<DWORD>(bytes.size()), &read, nullptr)
-            || read != bytes.size())
-        {
-            bytes.clear();
-        }
-    }
-    CloseHandle(file);
-    return bytes;
-}
 
 std::vector<BYTE> decode_screenshot(PCWSTR json)
 {
@@ -552,7 +531,7 @@ private:
 
 std::shared_ptr<AnimationView> AnimationView::open(HWND parent, HINSTANCE module, PCWSTR path)
 {
-    auto animation = std::make_shared<WebAnimation>(parent, read_source(path));
+    auto animation = std::make_shared<WebAnimation>(parent, read_svg_source(path, 32 * 1024 * 1024));
     return animation->start(module) ? animation : nullptr;
 }
 

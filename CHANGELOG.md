@@ -9,7 +9,7 @@
 * **Copy Image** copies the full rendered SVG at the current zoom, including areas outside the viewport. Use **Ctrl+C**, the toolbar button, or the right-click menu. The clipboard bitmap preserves transparency in compatible apps.
 * **Original Size (1:1)** resets zoom and pan to the SVG's native pixel size. Use the toolbar or the right-click menu. **F** and double-click fit the image to the window.
 * Toolbar icons have clearer outlines and more detail in both light and dark themes.
-* Total Commander installation and file detection register plain `.svg` files. Gzip-compressed `.svgz` files require decompression before viewing.
+* Open `.svgz` files directly for static viewing, thumbnails, copying, and saving. The installer and plugin detector register both `.svg` and `.svgz`.
 
 ### Animated SVGs
 
@@ -17,7 +17,7 @@
 * **Pause and resume** with **Space** while the viewer has focus, the toolbar button, or the right-click menu.
 * **Copy and Save** are available while the animation is paused. They capture the full current frame, including areas outside the viewport. Clipboard and PNG output retain transparency.
 * Added [CSS animation](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/css-animation.svg) and [svgShadow animated](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/svgShadow%20animated.svg) samples.
-* Added [bouncing-circles.svgz](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/bouncing-circles.svgz) as a compressed SMIL test fixture.
+* Animated SVGZ files use the same SMIL and CSS playback controls as SVG files. Try [bouncing-circles.svgz](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/bouncing-circles.svgz).
 
 ## v2.3.0 - Copy images and reset zoom to original size
 

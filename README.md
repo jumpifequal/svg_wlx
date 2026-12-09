@@ -7,7 +7,7 @@
 -----
 
 **svg_wlx** is a [Total Commander](https://www.ghisler.com/index.htm) Lister
-(WLX) plugin that renders SVG files inline in the Lister/Quick View panel,
+(WLX) plugin that renders SVG and gzip-compressed SVGZ files in Lister and Quick View,
 and as file-list thumbnail previews.
 
 This is a fork of the original
@@ -76,9 +76,8 @@ row shows it paused, with Copy and Save enabled.
   [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
   for declarative animation. Scripts in SVGs and external resources are
   blocked.
-- The plugin registers plain `.svg` files with Total Commander.
-  [bouncing-circles.svgz](samples/bouncing-circles.svgz) is a compressed SMIL
-  test fixture. Viewing it requires decompressing it to `.svg` first.
+- The plugin opens `.svg` and `.svgz` directly. SVGZ markup can expand to
+  32 MiB. Try the [compressed SMIL sample](samples/bouncing-circles.svgz).
 
 
 Installation
@@ -98,7 +97,7 @@ Building from source
 
 Open `svg_wlx.sln` in Visual Studio and build the `Release` configuration
 for `Win32` and/or `x64` — no Python, SCons, or other tooling required
-beyond a standard MSVC C++ toolchain for static viewing. LunaSVG and PlutoVG
+beyond a standard MSVC C++ toolchain for static viewing. LunaSVG, PlutoVG, and zlib
 are vendored under `third_party/` and build as part of the same project.
 For animation support, extract the
 [Microsoft.Web.WebView2 1.0.3537.50 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50)
@@ -117,5 +116,5 @@ svg_wlx is MIT-licensed — see [LICENSE](LICENSE). It renders SVGs using
 bundled [PlutoVG](https://github.com/sammycage/plutovg) rasterizer (MIT
 license, includes FreeType-derived rasterizer/stroker code under the
 FreeType License and vendored `stb_image`/`stb_truetype`), statically
-linked in — see [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for full
-license texts.
+linked in. SVGZ decompression uses statically linked zlib. See
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the license texts.

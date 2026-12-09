@@ -2,7 +2,7 @@ svg_wlx - SVG Lister Plugin for Total Commander
 ================================================
 
 svg_wlx is a lister (WLX) plugin for [Total Commander](https://www.ghisler.com/index.htm)
-that renders SVG files inline in the Lister/Quick View panel and as thumbnail
+that renders SVG and SVGZ files in Lister and Quick View and as thumbnail
 previews.
 
 This build is a **fork of the original svg_wlx plugin by Rocco Matano**
@@ -62,7 +62,7 @@ confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
 
-Select an SVG and use **F3** for Lister or **Ctrl+Q** for Quick View.
+Select an SVG or SVGZ and use **F3** for Lister or **Ctrl+Q** for Quick View.
 
 **Manual:** copy `svg_wlx.wlx`/`svg_wlx.wlx64` into a folder (e.g.
 `%COMMANDER_PATH%\Plugins\wlx\svg_wlx\`), then in Total Commander go to
@@ -148,9 +148,11 @@ The bundled LunaSVG version skips `<filter>` effects such as
 `feGaussianBlur` and `feDropShadow`. The base shapes and colors still
 render in the static viewer.
 
-The installer and Lister detection register plain `.svg` files.
-Decompress gzip-compressed `.svgz` files to `.svg` before opening them
-with the plugin.
+The installer and Lister detection register `.svg` and `.svgz` files.
+The plugin expands gzip-compressed SVGZ markup in memory using statically linked
+zlib. It accepts up to 64 MiB of compressed data and 32 MiB after decompression.
+Static viewing, thumbnail rendering, copying, saving, and animation detection
+use the decoded SVG markup.
 
 **Animation playback:** version 2.4.0 uses the optional WebView2 Runtime
 for SMIL and CSS playback. LunaSVG provides the static preview when playback
