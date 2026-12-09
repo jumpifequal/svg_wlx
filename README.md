@@ -46,14 +46,24 @@ Features
 - Use the **Copy** toolbar button, **Ctrl+C**, or **Copy Image** in the
   right-click menu to copy the full image at the current zoom. The clipboard
   bitmap carries transparency for apps that support it.
-- Detects SMIL/CSS-animated SVGs and shows a small notice that only the
-  first frame is displayed, rather than silently freezing the animation.
+- Plays SMIL and CSS animations with the optional Microsoft Edge WebView2
+  Runtime. Use the **Pause/Play** toolbar button or the right-click menu.
+  **Copy** and **Save** capture the full current frame while paused.
+  The viewer shows a static preview when playback is unavailable.
+  Try [SMIL](samples/bouncing-circles.svg), [CSS](samples/css-animation.svg),
+  or [svgShadow animated](samples/svgShadow%20animated.svg).
 - Stays sharp across window resizes and DPI changes — it re-rasterizes
   the vector source at the new size instead of stretching a fixed bitmap.
 - Both binaries are statically linked with no runtime dependencies beyond
-  standard Windows DLLs (`KERNEL32`, `USER32`, `GDI32`, `COMDLG32`, `ADVAPI32`).
+  standard Windows DLLs for static viewing. Animation playback uses an
+  installed [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
 
-![Updated toolbar in light and dark themes, showing zoom, fit, original size, copy, save, and settings](samples/screenshot-toolbar-themes.png)
+In each screenshot, the top row shows an animation playing and the bottom
+row shows it paused, with Copy and Save enabled.
+
+![Light toolbar during playback and pause](samples/screenshot-toolbar-light.png)
+
+![Dark toolbar during playback and pause](samples/screenshot-toolbar-dark.png)
 
 ![Transparent SVG over a checkerboard in Total Commander's Lister](samples/screenshot-checkerboard-transparency.png)
 
@@ -74,8 +84,14 @@ Building from source
 
 Open `svg_wlx.sln` in Visual Studio and build the `Release` configuration
 for `Win32` and/or `x64` — no Python, SCons, or other tooling required
-beyond a standard MSVC C++ toolchain. LunaSVG and PlutoVG are vendored
-under `third_party/` and build as part of the same project.
+beyond a standard MSVC C++ toolchain for static viewing. LunaSVG and PlutoVG
+are vendored under `third_party/` and build as part of the same project.
+For animation support, extract the
+[Microsoft.Web.WebView2 1.0.3537.50 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50)
+into `build/deps/Microsoft.Web.WebView2.1.0.3537.50`. MSBuild detects the SDK
+there. On the command line, `/p:WebView2SdkDir=<path>` points to another
+extracted copy, and `/p:EnableWebView2=false` builds the static viewer.
+The loader is statically linked into both plugin binaries.
 
 
 Credits and license

@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "animation_view.h"
 #include "bmp_from_svg.h"
 #include "resource.h"
 
@@ -9,6 +10,8 @@
 #include <cmath>
 #include <initializer_list>
 #include <mutex>
+#include <new>
+#include <string>
 #include <wchar.h>
 
 #pragma comment(lib, "advapi32.lib")
@@ -204,8 +207,8 @@ struct SvgCtxt
     LONG    pan_anchor_y;
     POINT   last_mouse;    // last known client-space mouse position, used as
                             // the zoom anchor for +/- keyboard zooming
-    bool    is_animated;   // file uses SMIL/CSS animation we can't play back
-                            // (set once at load; see draw_animated_notice)
+    bool    is_animated;
+    std::shared_ptr<AnimationView> animation;
     BitmapScale scaling;   // initial view shrinks to fit only when necessary
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
@@ -218,6 +221,23 @@ inline SvgCtxt* get_ctxt(HWND hwnd)
     return reinterpret_cast<SvgCtxt*>(GetWindowLongPtr(hwnd, GWLP_USERDATA));
 }
 
+static AnimationStatus animation_status(const SvgCtxt* ctxt)
+{
+    return ctxt->animation ? ctxt->animation->status() : AnimationStatus::Unavailable;
+}
+
+static bool animation_visible(const SvgCtxt* ctxt)
+{
+    auto status = animation_status(ctxt);
+    return status != AnimationStatus::Starting && status != AnimationStatus::Unavailable;
+}
+
+static bool can_export(const SvgCtxt* ctxt)
+{
+    return ctxt && ctxt->bitmap && (!ctxt->is_animated
+        || (ctxt->animation && ctxt->animation->can_capture()));
+}
+
 static void clamp_pan(SvgCtxt* ctxt, LONG cx, LONG cy)
 {
     auto max_x = (ctxt->width > cx) ? (ctxt->width - cx) : 0;
@@ -228,26 +248,45 @@ static void clamp_pan(SvgCtxt* ctxt, LONG cx, LONG cy)
     if (ctxt->pan_y > max_y) ctxt->pan_y = max_y;
 }
 
-// Height reserved at the bottom of the client area for the "animated SVG"
-// notice, only for files that need one (see svg_file_has_animation). The
-// notice must never sit on top of any part of the image, so rather than
-// overlay it like the toolbar buttons, the image itself is rasterized,
-// zoomed and panned inside a correspondingly shorter area - every place
-// that used to call GetClientRect to size/center/clamp the image now goes
-// through this instead, or the image and the reserved strip go out of sync.
 static const LONG ANIM_NOTICE_HEIGHT = 20;
+static const LONG TOOLBAR_BTN_SIZE   = 28;
+static const LONG TOOLBAR_BTN_GAP    = 4;
+static const LONG TOOLBAR_BTN_MARGIN = 8;
+static const LONG ANIM_TOOLBAR_HEIGHT = TOOLBAR_BTN_SIZE + 2 * TOOLBAR_BTN_MARGIN;
 
 static void get_image_area(HWND hwnd, const SvgCtxt* ctxt, RECT& out)
 {
     GetClientRect(hwnd, &out);
     if (ctxt && ctxt->is_animated)
     {
-        out.bottom -= ANIM_NOTICE_HEIGHT;
-        if (out.bottom < out.top)
+        if (animation_visible(ctxt))
         {
-            out.bottom = out.top;
+            out.top = (out.bottom < ANIM_TOOLBAR_HEIGHT) ? out.bottom : ANIM_TOOLBAR_HEIGHT;
+        }
+        else
+        {
+            out.bottom = (out.bottom < ANIM_NOTICE_HEIGHT) ? 0 : out.bottom - ANIM_NOTICE_HEIGHT;
         }
     }
+}
+
+static void layout_animation(SvgCtxt* ctxt, HWND hwnd)
+{
+    if (!ctxt->animation || animation_status(ctxt) == AnimationStatus::Unavailable)
+        return;
+    RECT area;
+    GetClientRect(hwnd, &area);
+    area.top = (area.bottom < ANIM_TOOLBAR_HEIGHT) ? area.bottom : ANIM_TOOLBAR_HEIGHT;
+    ctxt->animation->layout(area, ctxt->width, ctxt->height, ctxt->pan_x, ctxt->pan_y,
+        viewer_colors(ctxt->dark).background, ctxt->checkerboard, ctxt->dark);
+}
+
+static void open_animation(SvgCtxt* ctxt, HWND hwnd)
+{
+    ctxt->animation.reset();
+    ctxt->is_animated = svg_file_has_animation(ctxt->fname);
+    if (ctxt->is_animated)
+        ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname);
 }
 
 // Re-rasterizes at (client size * zoom) unless that exact size was already
@@ -263,6 +302,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     auto cy = rc.bottom - rc.top;
     if (cx <= 0 || cy <= 0)
     {
+        layout_animation(ctxt, hwnd);
         return;
     }
     auto target_w = LONG(cx * ctxt->zoom + 0.5f);
@@ -274,6 +314,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         ctxt->client_cx = cx;
         ctxt->client_cy = cy;
         clamp_pan(ctxt, cx, cy);
+        layout_animation(ctxt, hwnd);
         return;
     }
     if (ctxt->bitmap)
@@ -294,6 +335,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     ctxt->client_cx = cx;
     ctxt->client_cy = cy;
     clamp_pan(ctxt, cx, cy);
+    layout_animation(ctxt, hwnd);
 }
 
 static void refresh_display_settings(SvgCtxt* ctxt, HWND hwnd)
@@ -338,11 +380,28 @@ static void reset_zoom(SvgCtxt* ctxt, HWND hwnd, BitmapScale scaling = BitmapSca
     notify_fit_state(hwnd, scaling == BitmapScale::Fit);
 }
 
+static constexpr UINT WM_SVG_EXPORT_FAILED = WM_APP + 32;
+
 static bool copy_image(SvgCtxt* ctxt, HWND hwnd)
 {
-    if (!ctxt || !ctxt->bitmap)
+    if (!can_export(ctxt))
     {
         return false;
+    }
+    if (ctxt->animation)
+    {
+        auto animation = ctxt->animation;
+        auto expected = animation.get();
+        animation->capture([hwnd, expected](const std::vector<BYTE>& png)
+        {
+            auto* current = get_ctxt(hwnd);
+            if (current && current->animation.get() == expected
+                && !copy_animation_frame(hwnd, png.data(), png.size()))
+            {
+                PostMessageW(hwnd, WM_SVG_EXPORT_FAILED, 0, 0);
+            }
+        });
+        return true;
     }
     if (copy_svg_image(hwnd, ctxt->fname, ctxt->width, ctxt->height))
     {
@@ -355,6 +414,10 @@ static bool copy_image(SvgCtxt* ctxt, HWND hwnd)
 
 static void save_image(const SvgCtxt* ctxt, HWND hwnd)
 {
+    if (!can_export(ctxt))
+        return;
+    const bool animated = ctxt->is_animated;
+    const std::weak_ptr<AnimationView> animation = ctxt->animation;
     auto owner = GetAncestor(hwnd, GA_ROOT);
     auto width = ctxt->width;
     auto height = ctxt->height;
@@ -402,6 +465,24 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
     if (!jpeg && _wcsicmp(extension, L"png") != 0)
     {
         MessageBoxW(owner, L"Use a .png, .jpg, or .jpeg filename.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
+        return;
+    }
+    if (animated)
+    {
+        auto player = animation.lock();
+        auto* current = get_ctxt(hwnd);
+        if (!player || !current || current->animation != player || !player->can_capture())
+            return;
+        auto expected = player.get();
+        player->capture([hwnd, expected, jpeg, destination = std::wstring(path)](const std::vector<BYTE>& png)
+        {
+            auto* current = get_ctxt(hwnd);
+            if (current && current->animation.get() == expected
+                && !save_animation_frame(destination.c_str(), png.data(), png.size(), jpeg))
+            {
+                PostMessageW(hwnd, WM_SVG_EXPORT_FAILED, 1, 0);
+            }
+        });
         return;
     }
     if (!save_svg_image(source, path, width, height, jpeg))
@@ -476,6 +557,7 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     const UINT settings_command = 2;
     const UINT copy_command = 3;
     const UINT original_command = 4;
+    const UINT playback_command = 5;
     auto menu = CreatePopupMenu();
     if (!menu)
     {
@@ -483,9 +565,19 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     }
 
     auto image_flags = MF_STRING | (ctxt->bitmap ? MF_ENABLED : MF_GRAYED);
+    auto export_flags = MF_STRING | (can_export(ctxt) ? MF_ENABLED : MF_GRAYED);
+    auto status = animation_status(ctxt);
+    if (animation_visible(ctxt))
+    {
+        auto playback_flags = MF_STRING | ((status == AnimationStatus::Playing || can_export(ctxt))
+            ? MF_ENABLED : MF_GRAYED);
+        AppendMenuW(menu, playback_flags, playback_command,
+            status == AnimationStatus::Paused || status == AnimationStatus::Resuming
+                ? L"&Play Animation" : L"&Pause Animation");
+    }
     AppendMenuW(menu, image_flags, original_command, L"&Original Size (1:1)");
-    AppendMenuW(menu, image_flags, copy_command, L"&Copy Image\tCtrl+C");
-    AppendMenuW(menu, image_flags, save_command, L"Save &Image As...");
+    AppendMenuW(menu, export_flags, copy_command, L"&Copy Image\tCtrl+C");
+    AppendMenuW(menu, export_flags, save_command, L"Save &Image As...");
     AppendMenuW(menu, MF_STRING, settings_command, L"&Settings...");
     auto command = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_NONOTIFY | TPM_RIGHTBUTTON,
         pt.x, pt.y, 0, hwnd, nullptr);
@@ -513,31 +605,33 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     {
         show_settings(hwnd);
     }
+    else if (command == playback_command && ctxt->animation)
+    {
+        ctxt->animation->toggle();
+    }
 }
 
 ////////////////////////////////////////////////////////////////////////////////
 
 // The toolbar is anchored at the top-right of the viewer.
-static const LONG TOOLBAR_BTN_SIZE   = 28;
-static const LONG TOOLBAR_BTN_GAP    = 4;
-static const LONG TOOLBAR_BTN_MARGIN = 8;
-
 enum ToolbarIcon { ICON_ZOOM_IN, ICON_ZOOM_OUT, ICON_FIT, ICON_ORIGINAL,
-    ICON_COPY, ICON_SAVE, ICON_SETTINGS, ICON_COUNT };
+    ICON_COPY, ICON_SAVE, ICON_SETTINGS, ICON_PLAYBACK, ICON_COUNT };
 
 static RECT toolbar_rect(LONG client_right, ToolbarIcon icon)
 {
     auto right = client_right - TOOLBAR_BTN_MARGIN
-        - (ICON_SETTINGS - icon) * (TOOLBAR_BTN_SIZE + TOOLBAR_BTN_GAP);
+        - (icon == ICON_PLAYBACK ? ICON_SETTINGS + 1 : ICON_SETTINGS - icon)
+            * (TOOLBAR_BTN_SIZE + TOOLBAR_BTN_GAP);
     return { right - TOOLBAR_BTN_SIZE, TOOLBAR_BTN_MARGIN,
         right, TOOLBAR_BTN_MARGIN + TOOLBAR_BTN_SIZE };
 }
 
-static ToolbarIcon toolbar_hit_test(HWND hwnd, POINT pt, bool has_image)
+static ToolbarIcon toolbar_hit_test(HWND hwnd, POINT pt, const SvgCtxt* ctxt)
 {
     RECT client;
     GetClientRect(hwnd, &client);
-    for (int i = has_image ? ICON_ZOOM_IN : ICON_SETTINGS; i < ICON_COUNT; ++i)
+    for (int i = ctxt->bitmap ? ICON_ZOOM_IN : ICON_SETTINGS;
+        i <= (animation_visible(ctxt) ? ICON_PLAYBACK : ICON_SETTINGS); ++i)
     {
         auto icon = static_cast<ToolbarIcon>(i);
         auto rect = toolbar_rect(client.right, icon);
@@ -549,7 +643,8 @@ static ToolbarIcon toolbar_hit_test(HWND hwnd, POINT pt, bool has_image)
     return ICON_COUNT;
 }
 
-static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const ViewerColors& colors)
+static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const ViewerColors& colors,
+    bool enabled = true, bool show_play = false)
 {
     auto bg = CreateSolidBrush(colors.button);
     auto border = CreatePen(PS_SOLID, 1, colors.border);
@@ -558,7 +653,8 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const 
     RoundRect(hdc, r.left, r.top, r.right, r.bottom, 6, 6);
 
     SelectObject(hdc, GetStockObject(NULL_BRUSH));
-    auto icon_pen = CreatePen(PS_SOLID, 1, colors.icon);
+    auto ink = enabled ? colors.icon : colors.border;
+    auto icon_pen = CreatePen(PS_SOLID, 1, ink);
     SelectObject(hdc, icon_pen);
 
     POINT origin;
@@ -615,6 +711,23 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const 
         stroke({ {-9, 3}, {-6, 3} });
         break;
 
+    case ICON_PLAYBACK:
+    {
+        SetDCBrushColor(hdc, ink);
+        SelectObject(hdc, GetStockObject(DC_BRUSH));
+        if (show_play)
+        {
+            const POINT play[] = {{-5, -8}, {8, 0}, {-5, 8}};
+            Polygon(hdc, play, _countof(play));
+        }
+        else
+        {
+            Rectangle(hdc, -6, -8, -1, 9);
+            Rectangle(hdc, 2, -8, 7, 9);
+        }
+        break;
+    }
+
     case ICON_SETTINGS:
     {
         const POINT outline[] = {
@@ -644,9 +757,10 @@ static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const 
 // play back (see svg_file_has_animation). The strip is never touched by the
 // image blit, so this never overlaps any part of the picture - deliberately
 // plain (no icon, no background) since that's all this needs to be.
-static void draw_animated_notice(HDC hdc, HWND hwnd, COLORREF text_color)
+static void draw_animated_notice(HDC hdc, HWND hwnd, COLORREF text_color, AnimationStatus status)
 {
-    static const WCHAR* label = L"Animated SVG - showing first frame only";
+    auto label = status == AnimationStatus::Starting ? L"Starting SVG animation..."
+        : L"Animation unavailable - showing a static preview";
 
     RECT rc;
     GetClientRect(hwnd, &rc);
@@ -702,7 +816,7 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
     auto cw = rc.right - rc.left;
     auto ch = rc.bottom - rc.top;
     auto dest_x = (cw > ctxt->width) ? (cw - ctxt->width) / 2 : 0;
-    auto dest_y = (ch > ctxt->height) ? (ch - ctxt->height) / 2 : 0;
+    auto dest_y = rc.top + ((ch > ctxt->height) ? (ch - ctxt->height) / 2 : 0);
 
     auto anchor_x = anchor.x - dest_x;
     auto anchor_y = anchor.y - dest_y;
@@ -722,11 +836,12 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
     // must be recomputed against the post-render bitmap size, not reused
     // from before the zoom change.
     auto dest_x2 = (cw > ctxt->width) ? (cw - ctxt->width) / 2 : 0;
-    auto dest_y2 = (ch > ctxt->height) ? (ch - ctxt->height) / 2 : 0;
+    auto dest_y2 = rc.top + ((ch > ctxt->height) ? (ch - ctxt->height) / 2 : 0);
 
     ctxt->pan_x = LONG(frac_x * ctxt->width) - (anchor.x - dest_x2);
     ctxt->pan_y = LONG(frac_y * ctxt->height) - (anchor.y - dest_y2);
     clamp_pan(ctxt, ctxt->client_cx, ctxt->client_cy);
+    layout_animation(ctxt, hwnd);
 
     InvalidateRect(hwnd, nullptr, false);
     notify_fit_state(hwnd, false);
@@ -741,7 +856,7 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
 // point was over a toolbar button (and the corresponding action was taken).
 static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
 {
-    auto icon = toolbar_hit_test(hwnd, pt, ctxt->bitmap != nullptr);
+    auto icon = toolbar_hit_test(hwnd, pt, ctxt);
     switch (icon)
     {
     case ICON_ZOOM_IN:
@@ -749,7 +864,7 @@ static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     {
         RECT rc;
         get_image_area(hwnd, ctxt, rc);
-        POINT center = { (rc.right - rc.left) / 2, (rc.bottom - rc.top) / 2 };
+        POINT center = { (rc.left + rc.right) / 2, (rc.top + rc.bottom) / 2 };
         zoom_by(ctxt, hwnd, icon == ICON_ZOOM_IN ? 1 : -1, center);
         break;
     }
@@ -767,6 +882,9 @@ static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
         break;
     case ICON_SETTINGS:
         show_settings(hwnd);
+        break;
+    case ICON_PLAYBACK:
+        ctxt->animation->toggle();
         break;
     case ICON_COUNT:
         return false;
@@ -793,7 +911,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         GetClientRect(hwnd, &rc);
         SetDCBrushColor(hdc, colors.background);
         FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
-        if (ctxt && ctxt->bitmap)
+        const bool showing_animation = ctxt && animation_visible(ctxt);
+        if (ctxt && ctxt->bitmap && !showing_animation)
         {
             HDC memDC = CreateCompatibleDC(hdc);
             HGDIOBJ oldBmp = SelectObject(memDC, ctxt->bitmap);
@@ -826,7 +945,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SelectObject(memDC, oldBmp);
             DeleteDC(memDC);
         }
-        else
+        else if (!showing_animation)
         {
             SetBkMode(hdc, TRANSPARENT);
             SetTextColor(hdc, colors.notice);
@@ -840,14 +959,23 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         }
         if (ctxt)
         {
-            for (int i = ctxt->bitmap ? ICON_ZOOM_IN : ICON_SETTINGS; i < ICON_COUNT; ++i)
+            const auto status = animation_status(ctxt);
+            const bool exports_enabled = can_export(ctxt);
+            for (int i = ctxt->bitmap ? ICON_ZOOM_IN : ICON_SETTINGS;
+                i <= (showing_animation ? ICON_PLAYBACK : ICON_SETTINGS); ++i)
             {
                 auto icon = static_cast<ToolbarIcon>(i);
-                draw_toolbar_button(hdc, toolbar_rect(rc.right, icon), icon, colors);
+                bool enabled = true;
+                if (icon == ICON_COPY || icon == ICON_SAVE)
+                    enabled = exports_enabled;
+                else if (icon == ICON_PLAYBACK)
+                    enabled = status == AnimationStatus::Playing || exports_enabled;
+                draw_toolbar_button(hdc, toolbar_rect(rc.right, icon), icon, colors, enabled,
+                    status == AnimationStatus::Paused || status == AnimationStatus::Resuming);
             }
-            if (ctxt->bitmap && ctxt->is_animated)
+            if (ctxt->is_animated && !showing_animation)
             {
-                draw_animated_notice(hdc, hwnd, colors.notice);
+                draw_animated_notice(hdc, hwnd, colors.notice, status);
             }
         }
         EndPaint(hwnd, &ps);
@@ -856,6 +984,30 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_ERASEBKGND:
         return 1;  // handled in WM_PAINT
+
+    case WM_SVG_ANIMATION_CHANGED:
+        if (ctxt)
+        {
+            get_image_area(hwnd, ctxt, rc);
+            if (ctxt->client_cx != rc.right - rc.left || ctxt->client_cy != rc.bottom - rc.top)
+                render_for_client(ctxt, hwnd);
+            InvalidateRect(hwnd, nullptr, false);
+        }
+        return 0;
+
+    case WM_SVG_EXPORT_FAILED:
+        if (ctxt)
+        {
+            auto owner = GetAncestor(hwnd, GA_ROOT);
+            MessageBoxW(owner, wp ? L"Could not save the paused frame." : L"Could not copy the paused frame.",
+                wp ? L"Save Image As" : L"Copy Image", MB_OK | MB_ICONERROR);
+        }
+        return 0;
+
+    case WM_MOVE:
+        if (ctxt)
+            layout_animation(ctxt, hwnd);
+        break;
 
     case WM_SETCURSOR:
         if (ctxt && LOWORD(lp) == HTCLIENT)
@@ -947,6 +1099,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 ctxt->pan_x = ctxt->pan_anchor_x - dx;
                 ctxt->pan_y = ctxt->pan_anchor_y - dy;
                 clamp_pan(ctxt, rc.right - rc.left, rc.bottom - rc.top);
+                layout_animation(ctxt, hwnd);
                 InvalidateRect(hwnd, nullptr, false);
             }
         }
@@ -964,7 +1117,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (ctxt && ctxt->bitmap)
         {
             POINT pt = { GET_X_LPARAM(lp), GET_Y_LPARAM(lp) };
-            if (!try_toolbar_click(ctxt, hwnd, pt))
+            if (toolbar_hit_test(hwnd, pt, ctxt) != ICON_PLAYBACK && !try_toolbar_click(ctxt, hwnd, pt))
             {
                 reset_zoom(ctxt, hwnd);
             }
@@ -1022,7 +1175,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             {
                 DeleteObject(ctxt->bitmap);
             }
-            free(ctxt);
+            delete ctxt;
         }
         return 0;
     }
@@ -1061,7 +1214,7 @@ PLUGIN_API HBITMAP WINAPI ListGetPreviewBitmapW(
 
 PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
 {
-    auto* ctxt = static_cast<SvgCtxt*>(malloc(sizeof(SvgCtxt)));
+    auto* ctxt = new (std::nothrow) SvgCtxt{};
     if (!ctxt)
     {
         return nullptr;
@@ -1079,7 +1232,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         wnd_class = RegisterClass(&wc);
         if (wnd_class == 0)
         {
-            free(ctxt);
+            delete ctxt;
             return nullptr;
         }
     }
@@ -1091,7 +1244,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
     auto hwnd = CreateWindow(
         MAKEINTRESOURCE(wnd_class),
         L"",
-        WS_CHILD | WS_VISIBLE,
+        WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN,
         0,
         0,
         width,
@@ -1119,12 +1272,12 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         ctxt->last_mouse.x = width / 2;
         ctxt->last_mouse.y = height / 2;
         wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
-        ctxt->is_animated = svg_file_has_animation(fname);
         SetWindowLongPtr(
             hwnd,
             GWLP_USERDATA,
             reinterpret_cast<LONG_PTR>(ctxt)
             );
+        open_animation(ctxt, hwnd);
         render_for_client(ctxt, hwnd, true);
         // A Lister child may not receive the Windows theme broadcast sent to
         // top-level windows. Also picks up settings changes from other views.
@@ -1138,7 +1291,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
     }
     else
     {
-        free(ctxt);
+        delete ctxt;
     }
     return hwnd;
 }
@@ -1181,7 +1334,7 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
     }
 
     wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
-    ctxt->is_animated = svg_file_has_animation(fname);
+    open_animation(ctxt, svg_wnd);
     ctxt->zoom = 1.0f;  // new file: reset zoom/pan to natural size (until F)
     ctxt->pan_x = 0;
     ctxt->pan_y = 0;

@@ -65,10 +65,9 @@ window and confirm the plugin install prompt. Total Commander will pick
 *Configuration -> Options -> Plugins -> Lister (WLX)* and add the plugin,
 pointing at the appropriate binary for your Total Commander bitness.
 
-No other files or runtime dependencies are required — both binaries are
-fully self-contained (statically linked; verified with `dumpbin
-/DEPENDENTS` shows standard Windows DLLs such as `KERNEL32.dll`,
-`USER32.dll`, `GDI32.dll`, `COMDLG32.dll`, and `ADVAPI32.dll`).
+Static viewing uses standard Windows DLLs. Animation playback requires the
+optional [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+If playback is unavailable, the viewer displays a static preview.
 
 
 Zoom and pan
@@ -97,6 +96,14 @@ Use **Ctrl+C**, the **Copy** toolbar button, or **Copy Image** in the
 right-click menu. The clipboard receives the full rendered image at the
 current zoom, including areas outside the viewport. Apps that support
 transparent clipboard images can preserve its alpha channel.
+
+Animated SVGs
+-------------
+
+The viewer plays SMIL and CSS animations when WebView2 is available. Use
+the **Pause/Play** toolbar button or the right-click menu. Pause playback
+to enable **Copy** and **Save** for the full current frame. File-list
+thumbnails remain static.
 
 Save an image
 -------------
@@ -145,17 +152,9 @@ file before parsing — this was already the case before this fork. A
 `.svgz` file will currently just fail to load ("SVG unavailable") rather
 than render. Plain `.svg` files are unaffected.
 
-**Known limitation: animated SVGs render as a static first frame.**
-LunaSVG has no SMIL (`<animate>`, `<animateTransform>`, `<set>`, etc.) or
-CSS (`@keyframes`, `animation:`) animation support - it silently ignores
-those elements/properties rather than erroring on them, so the file still
-renders, just frozen at its initial state. Building a real animation
-engine (timing, easing, playback) was evaluated and deliberately not
-pursued - out of proportion for a file-manager preview plugin. To avoid
-that looking like the animation "just isn't playing" for no reason, the
-plugin detects animation constructs in the file and shows a small
-"Animated SVG - showing first frame only" notice in a reserved strip at
-the bottom of the Lister view (it never overlaps the image itself).
+**Animation playback:** version 2.4.0 uses the optional WebView2 Runtime
+for SMIL and CSS playback. LunaSVG provides the static preview when playback
+is unavailable. File-list thumbnails use LunaSVG in either case.
 
 **Fixed: a UTF-8 BOM at the start of an SVG file broke rendering
 entirely.** Some SVG exporters emit one; LunaSVG's parser expects the

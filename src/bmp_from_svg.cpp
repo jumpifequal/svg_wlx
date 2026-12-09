@@ -202,20 +202,9 @@ static std::unique_ptr<lunasvg::Document> load_svg(PCWSTR fname)
     return doc;
 }
 
-bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg)
+template<typename Encode>
+static bool write_image_file(PCWSTR destination, Encode encode)
 {
-    auto doc = load_svg(source);
-    if (!doc)
-    {
-        return false;
-    }
-
-    auto bitmap = doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u);
-    if (bitmap.isNull())
-    {
-        return false;
-    }
-
     // Encode beside the destination so a failed export leaves any existing file intact.
     WCHAR folder[MAX_PATH];
     wcscpy_s(folder, destination);
@@ -234,13 +223,7 @@ bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, 
     bool saved = false;
     if (auto* file = _wfopen(temp, L"wb"))
     {
-        auto write_chunk = [](void* closure, void* data, int size)
-        {
-            std::fwrite(data, 1, size, static_cast<std::FILE*>(closure));
-        };
-        auto encoded = jpeg
-            ? plutovg_surface_write_to_jpg_stream(bitmap.surface(), write_chunk, file, 90)
-            : bitmap.writeToPng(write_chunk, file);
+        auto encoded = encode(file);
         auto write_failed = std::ferror(file);
         auto close_failed = std::fclose(file);
         saved = encoded && !write_failed && !close_failed
@@ -253,14 +236,31 @@ bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, 
     return saved;
 }
 
-bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height)
+static bool save_bitmap(const lunasvg::Bitmap& bitmap, PCWSTR destination, bool jpeg)
 {
-    auto doc = load_svg(source);
-    if (!doc)
+    if (bitmap.isNull())
     {
         return false;
     }
-    auto bitmap = doc->renderToBitmap(width, height);
+    return write_image_file(destination, [&](std::FILE* file)
+    {
+        auto write_chunk = [](void* closure, void* data, int size)
+        {
+            std::fwrite(data, 1, size, static_cast<std::FILE*>(closure));
+        };
+        return jpeg ? plutovg_surface_write_to_jpg_stream(bitmap.surface(), write_chunk, file, 90)
+            : bitmap.writeToPng(write_chunk, file);
+    });
+}
+
+bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg)
+{
+    auto doc = load_svg(source);
+    return doc && save_bitmap(doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u), destination, jpeg);
+}
+
+static bool copy_bitmap(HWND owner, lunasvg::Bitmap bitmap)
+{
     if (bitmap.isNull())
     {
         return false;
@@ -318,6 +318,44 @@ bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height)
         GlobalFree(data);
     }
     return copied;
+}
+
+bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height)
+{
+    auto doc = load_svg(source);
+    return doc && copy_bitmap(owner, doc->renderToBitmap(width, height));
+}
+
+bool copy_animation_frame(HWND owner, const BYTE* png, size_t size)
+{
+    return size && size <= INT_MAX && copy_bitmap(owner,
+        lunasvg::Bitmap(plutovg_surface_load_from_image_data(png, static_cast<int>(size))));
+}
+
+bool save_animation_frame(PCWSTR destination, const BYTE* png, size_t size, bool jpeg)
+{
+    if (!size || size > INT_MAX)
+        return false;
+    if (!jpeg)
+        return write_image_file(destination, [&](std::FILE* file) { return std::fwrite(png, 1, size, file) == size; });
+
+    lunasvg::Bitmap bitmap(plutovg_surface_load_from_image_data(png, static_cast<int>(size)));
+    if (bitmap.isNull())
+        return false;
+    // PlutoVG stores premultiplied BGRA. Blend each pixel over white for JPEG.
+    for (int y = 0; y < bitmap.height(); ++y)
+    {
+        auto* pixel = bitmap.data() + y * bitmap.stride();
+        for (int x = 0; x < bitmap.width(); ++x, pixel += 4)
+        {
+            auto white = 255 - pixel[3];
+            pixel[0] += white;
+            pixel[1] += white;
+            pixel[2] += white;
+            pixel[3] = 255;
+        }
+    }
+    return save_bitmap(bitmap, destination, true);
 }
 
 HBITMAP bitmap_from_svg(

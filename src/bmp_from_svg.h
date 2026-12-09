@@ -18,6 +18,8 @@ HBITMAP bitmap_from_svg(
 
 bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg);
 bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height);
+bool copy_animation_frame(HWND owner, const BYTE* png, size_t size);
+bool save_animation_frame(PCWSTR destination, const BYTE* png, size_t size, bool jpeg);
 
 // True if the file's raw markup uses any SMIL or CSS animation construct
 // (LunaSVG has no animation support and silently renders a static first

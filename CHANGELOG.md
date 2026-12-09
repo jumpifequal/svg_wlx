@@ -1,5 +1,12 @@
 # Changelog
 
+## v2.4.0 - Animated SVG playback
+
+* Play declarative SMIL and CSS animations in Lister and Quick View with the optional Microsoft Edge WebView2 Runtime. Without playback, the viewer shows a static preview.
+* Pause and resume using the toolbar button or right-click menu. The button follows the viewer's light or dark theme.
+* Pause playback to copy or save the full current frame at the current zoom. Clipboard images and PNG exports preserve transparency, including areas outside the viewport.
+* Added [CSS animation](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/css-animation.svg) and [svgShadow animated](https://github.com/jumpifequal/svg_wlx/blob/svg_wlx_240/samples/svgShadow%20animated.svg) samples.
+
 ## v2.3.0 - Copy images and reset zoom to original size
 
 * Copy the full rendered SVG at its current zoom with **Ctrl+C**, **Copy Image** in the right-click menu, or the toolbar button. The bitmap includes areas outside the viewport and preserves transparency in apps that support it.
