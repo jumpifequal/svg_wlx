@@ -1,5 +1,9 @@
 # Changelog
 
+## v2.4.1a - Preserve custom settings during upgrades
+
+* The installer ZIP ships `svg_wlx_sample.ini` so upgrades preserve an existing `svg_wlx.ini`.
+
 ## v2.4.1 - Preserve Lister's image-fit preference
 
 * Opening an SVG or using the plugin's zoom controls preserves Lister's **Fit image to window** and **Fit only larger images to window** settings for other viewers.

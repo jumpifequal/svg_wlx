@@ -18,7 +18,7 @@ Contents of this package
 |--------------------------------|---------------------------------------------------|
 | `svg_wlx.wlx`                     | 32-bit plugin binary (for 32-bit Total Commander) |
 | `svg_wlx.wlx64`                   | 64-bit plugin binary (for 64-bit Total Commander) |
-| `svg_wlx.ini`                  | Optional settings file (see "Configuration" below)|
+| `svg_wlx_sample.ini`           | Sample settings file for manual configuration     |
 | `pluginst.inf`                | Install descriptor (enables drag-and-drop install)|
 | `README.md`                   | Installation and usage guide                     |
 | `CHANGELOG.md`                | Release history                                  |
@@ -38,6 +38,10 @@ the plugin uses the defaults below. It must sit next to `svg_wlx.wlx` /
 `svg_wlx.wlx64` and share their base name. Only the interactive Lister
 preview is affected; Total Commander's file-list thumbnail preview always
 flattens transparent SVGs onto solid white.
+
+For manual configuration, copy `svg_wlx_sample.ini` to `svg_wlx.ini` if
+you do not already have a settings file. The installer ZIP ships only the
+sample, so upgrades preserve your existing `svg_wlx.ini`.
 
 | Key                          | Default   | Meaning                                                              |
 |-------------------------------|-----------|------------------------------------------------------------------------|
