@@ -1,8 +1,9 @@
 # Changelog
 
-## v2.4.1a - Preserve custom settings during upgrades
+## v2.4.1.1 - Preserve custom settings during upgrades
 
 * The installer ZIP ships `svg_wlx_sample.ini` so upgrades preserve an existing `svg_wlx.ini`.
+* The installer and both plugin binaries report `2.4.1.1`, the numeric Windows file version of the superseded 2.4.1a package.
 
 ## v2.4.1 - Preserve Lister's image-fit preference
 
