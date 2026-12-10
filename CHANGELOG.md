@@ -1,5 +1,10 @@
 # Changelog
 
+## v2.4.1 - Preserve Lister's image-fit preference
+
+* Opening an SVG or using the plugin's zoom controls preserves Lister's **Fit image to window** and **Fit only larger images to window** settings for other viewers.
+* Press **F** while viewing an SVG to fit the drawing without changing Lister's preference.
+
 ## v2.4.0 - Clipboard, original size, and animated SVG playback
 
 ### Viewer controls

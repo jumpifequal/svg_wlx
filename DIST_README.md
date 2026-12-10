@@ -154,7 +154,7 @@ zlib. It accepts up to 64 MiB of compressed data and 32 MiB after decompression.
 Static viewing, thumbnail rendering, copying, saving, and animation detection
 use the decoded SVG markup.
 
-**Animation playback:** version 2.4.0 uses the optional WebView2 Runtime
+**Animation playback** uses the optional WebView2 Runtime
 for SMIL and CSS playback. LunaSVG provides the static preview when playback
 is unavailable. File-list thumbnails use LunaSVG in either case.
 

@@ -299,7 +299,7 @@ struct SvgCtxt
     POINT   last_mouse;    // last known client-space mouse position, used as
                             // the zoom anchor for +/- keyboard zooming
     bool    is_animated;
-    bool    playback_shortcut;
+    bool    keyboard_shortcuts;
     std::shared_ptr<AnimationView> animation;
     BitmapScale scaling;
     bool    tc_dark;       // lcp_darkmode from the host
@@ -325,16 +325,17 @@ static bool animation_visible(const SvgCtxt* ctxt)
 }
 
 static constexpr UINT WM_SVG_TOGGLE_PLAYBACK = WM_APP + 33;
-static thread_local HHOOK playback_key_hook;
-static thread_local unsigned playback_shortcuts;
+static constexpr UINT WM_SVG_FIT = WM_APP + 34;
+static thread_local HHOOK viewer_key_hook;
+static thread_local unsigned shortcut_viewers;
 
-static bool unmodified_space(WPARAM key)
+static bool unmodified_key()
 {
-    return key == VK_SPACE && GetKeyState(VK_CONTROL) >= 0
+    return GetKeyState(VK_CONTROL) >= 0
         && GetKeyState(VK_SHIFT) >= 0 && GetKeyState(VK_MENU) >= 0;
 }
 
-static HWND playback_viewer_for_key(HWND target)
+static HWND viewer_for_key(HWND target)
 {
     auto root = GetAncestor(target, GA_ROOT);
     if (!root || root != GetForegroundWindow() || !IsWindowEnabled(root))
@@ -353,25 +354,28 @@ static HWND playback_viewer_for_key(HWND target)
             return window;
     }
 
-    // Lister can focus its frame. Don't take Space from sibling controls such as the file list.
+    // Lister can focus its frame. Leave keys in sibling controls such as the file list.
     return target == root && thread_info.hwndFocus == root
         ? FindWindowExW(root, nullptr, MAKEINTATOM(wnd_class), nullptr)
         : nullptr;
 }
 
-static LRESULT CALLBACK playback_key_proc(int code, WPARAM remove, LPARAM payload)
+static LRESULT CALLBACK viewer_key_proc(int code, WPARAM remove, LPARAM payload)
 {
     if (code == HC_ACTION && remove == PM_REMOVE)
     {
         auto* msg = reinterpret_cast<MSG*>(payload);
-        if ((msg->message == WM_KEYDOWN || msg->message == WM_KEYUP) && unmodified_space(msg->wParam))
+        auto key = msg->wParam;
+        if ((msg->message == WM_KEYDOWN || msg->message == WM_KEYUP)
+            && (key == 'F' || key == VK_SPACE) && unmodified_key())
         {
-            auto viewer = playback_viewer_for_key(msg->hwnd);
+            auto viewer = viewer_for_key(msg->hwnd);
             auto* ctxt = viewer ? get_ctxt(viewer) : nullptr;
-            if (ctxt && ctxt->playback_shortcut && IsWindowVisible(viewer) && animation_visible(ctxt))
+            if (ctxt && ctxt->keyboard_shortcuts && IsWindowVisible(viewer)
+                && (key == 'F' || animation_visible(ctxt)))
             {
                 if (msg->message == WM_KEYDOWN && !(msg->lParam & (1L << 30)))
-                    PostMessageW(viewer, WM_SVG_TOGGLE_PLAYBACK, 0, 0);
+                    PostMessageW(viewer, key == 'F' ? WM_SVG_FIT : WM_SVG_TOGGLE_PLAYBACK, 0, 0);
                 msg->message = WM_NULL;
             }
         }
@@ -379,28 +383,28 @@ static LRESULT CALLBACK playback_key_proc(int code, WPARAM remove, LPARAM payloa
     return CallNextHookEx(nullptr, code, remove, payload);
 }
 
-static void update_playback_shortcut(SvgCtxt* ctxt, bool enabled)
+static void update_keyboard_shortcuts(SvgCtxt* ctxt, bool enabled)
 {
-    if (ctxt->playback_shortcut == enabled)
+    if (ctxt->keyboard_shortcuts == enabled)
         return;
     if (enabled)
     {
-        // The host can consume Space before the viewer's window procedure receives it.
-        if (!playback_key_hook)
-            playback_key_hook = SetWindowsHookExW(WH_GETMESSAGE, playback_key_proc, nullptr, GetCurrentThreadId());
-        if (playback_key_hook)
+        // Handle viewer shortcuts before Lister can apply them to its own controls.
+        if (!viewer_key_hook)
+            viewer_key_hook = SetWindowsHookExW(WH_GETMESSAGE, viewer_key_proc, nullptr, GetCurrentThreadId());
+        if (viewer_key_hook)
         {
-            ++playback_shortcuts;
-            ctxt->playback_shortcut = true;
+            ++shortcut_viewers;
+            ctxt->keyboard_shortcuts = true;
         }
     }
     else
     {
-        ctxt->playback_shortcut = false;
-        if (--playback_shortcuts == 0)
+        ctxt->keyboard_shortcuts = false;
+        if (--shortcut_viewers == 0)
         {
-            UnhookWindowsHookEx(playback_key_hook);
-            playback_key_hook = nullptr;
+            UnhookWindowsHookEx(viewer_key_hook);
+            viewer_key_hook = nullptr;
         }
     }
 }
@@ -456,7 +460,6 @@ static void layout_animation(SvgCtxt* ctxt, HWND hwnd)
 
 static void open_animation(SvgCtxt* ctxt, HWND hwnd)
 {
-    update_playback_shortcut(ctxt, false);
     ctxt->animation.reset();
     ctxt->is_animated = svg_file_has_animation(ctxt->fname);
     if (ctxt->is_animated)
@@ -529,20 +532,6 @@ static void refresh_display_settings(SvgCtxt* ctxt, HWND hwnd)
     }
 }
 
-// Total Commander's Lister keeps its own "Fit image to window" menu
-// checkbox and F-key accelerator; it never delivers a raw keystroke to us
-// for it (see ListSendCommand's lc_newparams handling below). Instead it
-// expects the plugin to proactively report its fit state via this
-// WM_COMMAND, per the WLX SDK (wm_command.htm, itm_fit). Without this, TC's
-// checkbox silently drifts out of sync with our real zoom (e.g. after a
-// wheel/drag zoom it never finds out we're no longer "fit"), so the first
-// F press just toggles TC's stale checkbox to a state that doesn't set
-// lcp_fittowindow, and the user has to press F twice to see any effect.
-static void notify_fit_state(HWND hwnd, bool fit)
-{
-    PostMessage(GetParent(hwnd), WM_COMMAND, MAKELONG(fit ? 1 : 0, itm_fit), (LPARAM)hwnd);
-}
-
 static void reset_zoom(SvgCtxt* ctxt, HWND hwnd, BitmapScale scaling = BitmapScale::Fit)
 {
     ctxt->zoom = 1.0f;
@@ -552,7 +541,6 @@ static void reset_zoom(SvgCtxt* ctxt, HWND hwnd, BitmapScale scaling = BitmapSca
     ctxt->wheel_accum = 0;
     render_for_client(ctxt, hwnd, true);
     InvalidateRect(hwnd, nullptr, false);
-    notify_fit_state(hwnd, scaling == BitmapScale::Fit);
 }
 
 static constexpr UINT WM_SVG_EXPORT_FAILED = WM_APP + 32;
@@ -1032,7 +1020,6 @@ static void zoom_by(SvgCtxt* ctxt, HWND hwnd, int steps, POINT anchor)
     layout_animation(ctxt, hwnd);
 
     InvalidateRect(hwnd, nullptr, false);
-    notify_fit_state(hwnd, false);
 }
 
 // Shared by WM_LBUTTONDOWN and WM_LBUTTONDBLCLK: our window class has
@@ -1190,7 +1177,6 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SVG_ANIMATION_CHANGED:
         if (ctxt)
         {
-            update_playback_shortcut(ctxt, animation_visible(ctxt));
             get_image_area(hwnd, ctxt, rc);
             if (ctxt->client_cx != rc.right - rc.left || ctxt->client_cy != rc.bottom - rc.top)
                 render_for_client(ctxt, hwnd);
@@ -1201,6 +1187,11 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SVG_TOGGLE_PLAYBACK:
         if (ctxt && animation_visible(ctxt))
             ctxt->animation->toggle();
+        return 0;
+
+    case WM_SVG_FIT:
+        if (ctxt)
+            reset_zoom(ctxt, hwnd);
         return 0;
 
     case WM_SVG_EXPORT_FAILED:
@@ -1354,7 +1345,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         break;
 
     case WM_KEYDOWN:
-        if (ctxt && unmodified_space(wp) && animation_visible(ctxt))
+        if (ctxt && wp == VK_SPACE && unmodified_key() && animation_visible(ctxt))
         {
             if (!(lp & (1L << 30)))
                 ctxt->animation->toggle();
@@ -1365,7 +1356,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             copy_image(ctxt, hwnd);
             return 0;
         }
-        if (ctxt && (wp == 'F' || wp == 'f'))
+        if (ctxt && wp == 'F' && unmodified_key())
         {
             reset_zoom(ctxt, hwnd);
             return 0;
@@ -1390,7 +1381,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         if (ctxt)
         {
-            update_playback_shortcut(ctxt, false);
+            update_keyboard_shortcuts(ctxt, false);
             KillTimer(hwnd, COLOR_THEME_TIMER);
             SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
             if (ctxt->bitmap)
@@ -1498,6 +1489,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
             GWLP_USERDATA,
             reinterpret_cast<LONG_PTR>(ctxt)
             );
+        update_keyboard_shortcuts(ctxt, true);
         open_animation(ctxt, hwnd);
         render_for_client(ctxt, hwnd, true);
         // A Lister child may not receive the Windows theme broadcast sent to
@@ -1508,7 +1500,6 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         // here - matches the pattern used by GPXLister.cpp (a sibling WLX
         // plugin, read-only reference), which sets focus right after create.
         SetFocus(hwnd);
-        notify_fit_state(hwnd, settings.startup_zoom == 100);
     }
     else
     {
@@ -1566,7 +1557,6 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
     ctxt->checkerboard = settings.checkerboard;
     render_for_client(ctxt, svg_wnd, true);
     InvalidateRect(svg_wnd, nullptr, false);
-    notify_fit_state(svg_wnd, settings.startup_zoom == 100);
     return ctxt->bitmap ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
 }
 
@@ -1599,13 +1589,8 @@ PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
         return copy_image(get_ctxt(ListWin), ListWin) ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
     }
 
-    // Total Commander's own Lister frame owns the F key / "Fit image to
-    // window" menu checkbox for image viewers - it is never delivered to us
-    // as a raw WM_KEYDOWN. Instead Lister toggles its own menu state and
-    // tells the plugin via lc_newparams/lcp_fittowindow here (see the WLX
-    // SDK's listsendcommand.htm). Our own WM_KEYDOWN 'F' handler in wnd_proc
-    // only fires in hosts that don't intercept the key this way (e.g. the
-    // test_host harness), so both paths must call the same fit logic.
+    // Apply Lister's fit command to the SVG. Keep viewer zoom local because
+    // sending itm_fit back would change Lister's preference for other files.
     if (Command == lc_newparams)
     {
         auto* ctxt = get_ctxt(ListWin);
