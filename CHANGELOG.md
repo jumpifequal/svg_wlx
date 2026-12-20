@@ -1,5 +1,13 @@
 # Changelog
 
+## v2.5 - WebP support and SVGZ improvements
+
+* Open static and animated WebP images in Lister and Quick View. The bundled libwebp 1.6.0 decoder supports lossy, lossless and transparent images without extra codecs.
+* Press **Space** to pause or resume WebP playback. Copy a paused frame or save it as PNG or JPEG. Thumbnails show the first frame.
+* Added `.webp` to the installer and Lister detection filter. If an upgrade still shows hexadecimal data, check the plugin filter and the `*.webp` view mode as described in the README.
+* Reduced the SVGZ decompression buffer from 32 KiB to 8 KiB, saving 24 KiB of stack space on the viewer thread. The 32 MiB limit on decompressed SVG data is unchanged.
+* Initialized the path buffers used for settings and image export. **Save Image As** now stops if it cannot copy a file or folder name.
+
 ## v2.4.1.1 - Preserve custom settings during upgrades
 
 * The installer ZIP ships `svg_wlx_sample.ini` so upgrades preserve an existing `svg_wlx.ini`.

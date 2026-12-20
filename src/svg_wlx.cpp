@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "animation_view.h"
+#include "webp_image.h"
 #include "bmp_from_svg.h"
 #include "resource.h"
 
@@ -81,7 +82,7 @@ static WORD parse_startup_zoom(PCWSTR text)
 static DisplaySettings load_display_settings()
 {
     DisplaySettings result;
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH] = {};
     if (!settings_path(path))
     {
         return result;
@@ -114,7 +115,7 @@ static bool save_display_settings(DisplaySettings settings)
     static std::mutex write_mutex;
     std::lock_guard<std::mutex> lock(write_mutex);
 
-    WCHAR path[MAX_PATH];
+    WCHAR path[MAX_PATH] = {};
     if (!settings_path(path))
     {
         return false;
@@ -231,6 +232,7 @@ static HCURSOR open_hand_cursor()
 static const float ZOOM_MIN  = ZOOM_MIN_PERCENT / 100.0f;
 static const float ZOOM_MAX  = ZOOM_MAX_PERCENT / 100.0f;
 static const float ZOOM_STEP = 1.1f;  // multiplier per wheel notch / +- press
+static constexpr UINT_PTR WEBP_TIMER = 2;
 static const UINT_PTR COLOR_THEME_TIMER = 1;
 
 class PaintBuffer
@@ -301,6 +303,7 @@ struct SvgCtxt
     bool    is_animated;
     bool    keyboard_shortcuts;
     std::shared_ptr<AnimationView> animation;
+    std::shared_ptr<WebpImage> webp;
     BitmapScale scaling;
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
@@ -315,6 +318,8 @@ inline SvgCtxt* get_ctxt(HWND hwnd)
 
 static AnimationStatus animation_status(const SvgCtxt* ctxt)
 {
+    if (ctxt->webp && ctxt->webp->animated)
+        return ctxt->webp->paused ? AnimationStatus::Paused : AnimationStatus::Playing;
     return ctxt->animation ? ctxt->animation->status() : AnimationStatus::Unavailable;
 }
 
@@ -409,9 +414,25 @@ static void update_keyboard_shortcuts(SvgCtxt* ctxt, bool enabled)
     }
 }
 
+static void toggle_playback(SvgCtxt* ctxt, HWND hwnd)
+{
+    if (ctxt->webp && ctxt->webp->animated)
+    {
+        auto& image = *ctxt->webp;
+        image.paused = !image.paused;
+        if (image.paused)
+            KillTimer(hwnd, WEBP_TIMER);
+        else
+            SetTimer(hwnd, WEBP_TIMER, image.delay, nullptr);
+        InvalidateRect(hwnd, nullptr, false);
+    }
+    else if (ctxt->animation)
+        ctxt->animation->toggle();
+}
+
 static bool can_export(const SvgCtxt* ctxt)
 {
-    return ctxt && ctxt->bitmap && (!ctxt->is_animated
+    return ctxt && ctxt->bitmap && (!ctxt->is_animated || (ctxt->webp && ctxt->webp->paused)
         || (ctxt->animation && ctxt->animation->can_capture()));
 }
 
@@ -460,7 +481,17 @@ static void layout_animation(SvgCtxt* ctxt, HWND hwnd)
 
 static void open_animation(SvgCtxt* ctxt, HWND hwnd)
 {
+    KillTimer(hwnd, WEBP_TIMER);
     ctxt->animation.reset();
+    ctxt->webp.reset();
+    if (WebpImage::matches(ctxt->fname))
+    {
+        ctxt->webp = WebpImage::open(ctxt->fname);
+        ctxt->is_animated = ctxt->webp && ctxt->webp->animated;
+        if (ctxt->is_animated)
+            SetTimer(hwnd, WEBP_TIMER, ctxt->webp->delay, nullptr);
+        return;
+    }
     ctxt->is_animated = svg_file_has_animation(ctxt->fname);
     if (ctxt->is_animated)
         ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname);
@@ -497,7 +528,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     {
         DeleteObject(ctxt->bitmap);
     }
-    ctxt->bitmap = bitmap_from_svg(
+    ctxt->bitmap = bitmap_from_image(
         ctxt->fname,
         target_w,
         target_h,
@@ -506,7 +537,8 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         ctxt->height,
         ctxt->checkerboard,
         ctxt->scaling,
-        ctxt->dark
+        ctxt->dark,
+        ctxt->webp.get()
         );
     ctxt->client_cx = cx;
     ctxt->client_cy = cy;
@@ -566,7 +598,7 @@ static bool copy_image(SvgCtxt* ctxt, HWND hwnd)
         });
         return true;
     }
-    if (copy_svg_image(hwnd, ctxt->fname, ctxt->width, ctxt->height))
+    if (copy_image_file(hwnd, ctxt->fname, ctxt->width, ctxt->height, ctxt->webp.get()))
     {
         return true;
     }
@@ -579,23 +611,30 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
 {
     if (!can_export(ctxt))
         return;
-    const bool animated = ctxt->is_animated;
+    const auto webp = ctxt->webp;
+    const bool animated = ctxt->is_animated && !webp;
     const std::weak_ptr<AnimationView> animation = ctxt->animation;
     auto owner = GetAncestor(hwnd, GA_ROOT);
     auto width = ctxt->width;
     auto height = ctxt->height;
-    WCHAR source[MAX_PATH];
-    wcscpy_s(source, ctxt->fname);
+    WCHAR source[MAX_PATH] = {};
+    if (wcscpy_s(source, ctxt->fname) != 0)
+    {
+        return;
+    }
 
     WCHAR folder[MAX_PATH] = {};
     auto* separator = wcsrchr(source, L'\\');
     auto* basename = separator ? separator + 1 : source;
-    if (separator)
+    if (separator && wcsncpy_s(folder, source, basename - source) != 0)
     {
-        wcsncpy_s(folder, source, basename - source);
+        return;
     }
-    WCHAR path[MAX_PATH];
-    wcscpy_s(path, basename);
+    WCHAR path[MAX_PATH] = {};
+    if (wcscpy_s(path, basename) != 0)
+    {
+        return;
+    }
     auto* dot = wcsrchr(path, L'.');
     if (dot && dot != path)
     {
@@ -648,7 +687,7 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
         });
         return;
     }
-    if (!save_svg_image(source, path, width, height, jpeg))
+    if (!save_image_file(source, path, width, height, jpeg, webp.get()))
     {
         MessageBoxW(owner, L"Could not save the image to the selected file.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
     }
@@ -781,9 +820,9 @@ static void show_viewer_menu(SvgCtxt* ctxt, HWND hwnd, POINT pt)
     {
         show_settings(hwnd);
     }
-    else if (command == playback_command && ctxt->animation)
+    else if (command == playback_command && animation_visible(ctxt))
     {
-        ctxt->animation->toggle();
+        toggle_playback(ctxt, hwnd);
     }
 }
 
@@ -1059,7 +1098,7 @@ static bool try_toolbar_click(SvgCtxt* ctxt, HWND hwnd, POINT pt)
         show_settings(hwnd);
         break;
     case ICON_PLAYBACK:
-        ctxt->animation->toggle();
+        toggle_playback(ctxt, hwnd);
         break;
     case ICON_COUNT:
         return false;
@@ -1093,7 +1132,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetDCBrushColor(hdc, colors.background);
         FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         const bool showing_animation = ctxt && animation_visible(ctxt);
-        if (ctxt && ctxt->bitmap && !showing_animation)
+        if (ctxt && ctxt->bitmap && (!showing_animation || ctxt->webp))
         {
             HDC memDC = CreateCompatibleDC(hdc);
             HGDIOBJ oldBmp = SelectObject(memDC, ctxt->bitmap);
@@ -1115,7 +1154,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             BitBlt(
                 hdc,
                 dest_x,
-                dest_y,
+                dest_y + image_rc.top,
                 visible_w,
                 visible_h,
                 memDC,
@@ -1132,7 +1171,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             SetTextColor(hdc, colors.notice);
             DrawText(
                 hdc,
-                L"SVG unavailable",
+                L"Image unavailable",
                 -1,
                 &rc,
                 DT_CENTER | DT_VCENTER | DT_SINGLELINE
@@ -1186,7 +1225,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
 
     case WM_SVG_TOGGLE_PLAYBACK:
         if (ctxt && animation_visible(ctxt))
-            ctxt->animation->toggle();
+            toggle_playback(ctxt, hwnd);
         return 0;
 
     case WM_SVG_FIT:
@@ -1237,6 +1276,19 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_TIMER:
+        if (ctxt && wp == WEBP_TIMER && ctxt->webp && ctxt->webp->animated && !ctxt->webp->paused)
+        {
+            KillTimer(hwnd, WEBP_TIMER);
+            if (ctxt->webp->advance())
+            {
+                render_for_client(ctxt, hwnd, true);
+                SetTimer(hwnd, WEBP_TIMER, ctxt->webp->delay, nullptr);
+            }
+            else
+                ctxt->webp->paused = true;
+            InvalidateRect(hwnd, nullptr, false);
+            return 0;
+        }
         if (ctxt && wp == COLOR_THEME_TIMER)
         {
             refresh_display_settings(ctxt, hwnd);
@@ -1302,7 +1354,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 clamp_pan(ctxt, rc.right - rc.left, rc.bottom - rc.top);
                 if (ctxt->pan_x != previous_x || ctxt->pan_y != previous_y)
                 {
-                    if (animation_visible(ctxt))
+                    if (ctxt->animation && animation_visible(ctxt))
                         layout_animation(ctxt, hwnd);
                     else
                         InvalidateRect(hwnd, &rc, false);
@@ -1348,7 +1400,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (ctxt && wp == VK_SPACE && unmodified_key() && animation_visible(ctxt))
         {
             if (!(lp & (1L << 30)))
-                ctxt->animation->toggle();
+                toggle_playback(ctxt, hwnd);
             return 0;
         }
         if (ctxt && wp == 'C' && GetKeyState(VK_CONTROL) < 0)
@@ -1382,6 +1434,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (ctxt)
         {
             update_keyboard_shortcuts(ctxt, false);
+            KillTimer(hwnd, WEBP_TIMER);
             KillTimer(hwnd, COLOR_THEME_TIMER);
             SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
             if (ctxt->bitmap)
@@ -1404,7 +1457,7 @@ PLUGIN_API void WINAPI ListGetDetectString(PSTR detect_str, int maxlen)
     {
         return;
     }
-    static const CHAR ds[] = "EXT=\"SVG\" | EXT=\"SVGZ\"";
+    static const CHAR ds[] = "EXT=\"SVG\" | EXT=\"SVGZ\" | EXT=\"WEBP\"";
     strncpy(detect_str, ds, maxlen - 1);
     detect_str[maxlen - 1] = '\0';
 }
@@ -1420,7 +1473,9 @@ PLUGIN_API HBITMAP WINAPI ListGetPreviewBitmapW(
     )
 {
     LONG dummy_w, dummy_h;
-    return bitmap_from_svg(fname, width, height, THUMBNAIL_BG_COLOR, dummy_w, dummy_h);
+    auto webp = WebpImage::matches(fname) ? WebpImage::open(fname) : nullptr;
+    return bitmap_from_image(fname, width, height, THUMBNAIL_BG_COLOR, dummy_w, dummy_h,
+        false, BitmapScale::Fit, false, webp.get());
 }
 
 ////////////////////////////////////////////////////////////////////////////////

@@ -1,5 +1,5 @@
 ![svg_wlx](src/svg.svg "SVG")
-# svg_wlx
+# svg_wlx 2.5
 
 [![License - MIT](https://img.shields.io/badge/license-MIT-green)](https://spdx.org/licenses/MIT.html)
 [![Platform - Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.ghisler.com/index.htm)
@@ -7,7 +7,7 @@
 -----
 
 **svg_wlx** is a [Total Commander](https://www.ghisler.com/index.htm) Lister
-(WLX) plugin that renders SVG and gzip-compressed SVGZ files in Lister and Quick View,
+(WLX) plugin that renders SVG, gzip-compressed SVGZ and WebP files in Lister and Quick View,
 and as file-list thumbnail previews.
 
 This is a fork of the original
@@ -22,6 +22,15 @@ I wrote it because I wanted something similar to
 [svgthumb](https://github.com/FrankEBailey/svgthumb), just a little
 different.
 
+
+## What's new in 2.5
+
+- View static and animated WebP files in Lister and Quick View. Press
+  **Space** to pause an animation before copying or saving a frame.
+- Opening an SVGZ uses 24 KiB less stack space on the viewer thread.
+  The decompressed size limit remains 32 MiB.
+- The viewer initializes file paths when reading and writing settings
+  and checks that it can copy the file and folder names before export.
 
 Features
 --------
@@ -72,7 +81,7 @@ row shows it paused, with Copy and Save enabled.
 - The bundled static renderer skips SVG filter effects such as Gaussian
   blur and drop shadows. File-list thumbnails use the static renderer and
   flatten transparency onto white.
-- Animated previews use the optional
+- Animated SVG previews use the optional
   [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
   for declarative animation. Scripts in SVGs and external resources are
   blocked.
@@ -83,29 +92,60 @@ row shows it paused, with Copy and Save enabled.
 Installation
 ------------
 
-Open the ZIP from the [latest GitHub release](https://github.com/jumpifequal/svg_wlx/releases/latest)
-inside Total Commander and confirm the installer. The ZIP includes the
-32-bit and 64-bit plugins.
+Download [svg_wlx-2.5.zip](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_250/svg_wlx-2.5.zip),
+open it inside Total Commander and confirm installation. The ZIP includes
+both the 32-bit and 64-bit plugins. Upgrades preserve your existing
+`svg_wlx.ini` because the installer ships only `svg_wlx_sample.ini`.
 
-Select an SVG and press **F3** to open Lister or **Ctrl+Q** for Quick View.
+Select an SVG, SVGZ or WebP file and press **F3** to open Lister or **Ctrl+Q** for Quick View.
 See the [installation guide](DIST_README.md#installation) for manual setup
 and [configuration](DIST_README.md#configuration) for the INI keys.
 
+
+## WebP in 2.5
+
+Open a WebP file with **F3** or **Ctrl+Q**. The bundled libwebp decoder
+handles lossy, lossless and transparent images, including animations.
+WebP playback works without WebView2 or a separate Windows codec.
+
+Press **Space** to pause or resume playback. Pause before copying a frame
+or saving it as PNG or JPEG. PNG preserves transparency. JPEG uses a white
+background. File-list thumbnails show the first frame.
+
+WebP files can be up to 128 MiB with up to 67,108,864 pixels per canvas.
+The viewer renders up to 8192 pixels per side.
+
+### If Lister shows hexadecimal data after an upgrade
+
+1. In **Configuration > Options > Plugins > Lister (WLX)**, check the
+   detection string for `svg_wlx.wlx`. Set it to
+   `EXT="SVG" | EXT="SVGZ" | EXT="WEBP"`.
+2. Check Lister's view mode for `*.webp`. If it forces Explorer preview
+   (mode 8), select `svg_wlx.wlx` for that file type instead.
+3. Restart Total Commander and reopen a WebP file with **F3**.
 
 Building from source
 ---------------------
 
 Open `svg_wlx.sln` in Visual Studio and build the `Release` configuration
 for `Win32` and/or `x64` — no Python, SCons, or other tooling required
-beyond a standard MSVC C++ toolchain for static viewing. LunaSVG, PlutoVG, and zlib
+beyond a standard MSVC C++ toolchain for static viewing. LunaSVG, PlutoVG, libwebp and zlib
 are vendored under `third_party/` and build as part of the same project.
-For animation support, extract the
+For SVG animation support, extract the
 [Microsoft.Web.WebView2 1.0.3537.50 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50)
 into `build/deps/Microsoft.Web.WebView2.1.0.3537.50`. MSBuild detects the SDK
 there. On the command line, `/p:WebView2SdkDir=<path>` points to another
-extracted copy, and `/p:EnableWebView2=false` builds the static viewer.
-Animation-enabled builds statically link the WebView2 loader into both
+extracted copy, and `/p:EnableWebView2=false` disables SVG animation playback.
+Builds with SVG animation support statically link the WebView2 loader into both
 plugin binaries. Static viewing uses standard Windows DLLs.
+
+### Regression tests
+
+After building Release, run `python -B test_host/test_webp.py` from the
+repository root with Pillow installed. A 64-bit Python interpreter tests
+the x64 plugin and a 32-bit interpreter tests Win32. The test checks WebP
+detection, colors, transparency, animation controls and truncated input,
+then verifies that SVG and SVGZ previews still render.
 
 
 Credits and license
@@ -116,5 +156,5 @@ svg_wlx is MIT-licensed — see [LICENSE](LICENSE). It renders SVGs using
 bundled [PlutoVG](https://github.com/sammycage/plutovg) rasterizer (MIT
 license, includes FreeType-derived rasterizer/stroker code under the
 FreeType License and vendored `stb_image`/`stb_truetype`), statically
-linked in. SVGZ decompression uses statically linked zlib. See
+linked in. SVGZ decompression uses statically linked zlib. WebP uses libwebp 1.6.0. See
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) for the license texts.

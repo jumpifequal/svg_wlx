@@ -21,7 +21,7 @@ std::vector<BYTE> decompress_svgz(std::vector<BYTE>& compressed, DWORD limit)
     stream.avail_in = static_cast<uInt>(compressed.size());
 
     std::vector<BYTE> expanded;
-    BYTE chunk[32 * 1024];
+    BYTE chunk[8 * 1024];
     for (;;)
     {
         stream.next_out = chunk;

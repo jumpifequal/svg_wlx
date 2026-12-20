@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "bmp_from_svg.h"
 #include "svg_source.h"
+#include "webp_image.h"
 
 #include "lunasvg.h"
 #include "plutovg.h"
@@ -131,8 +132,11 @@ template<typename Encode>
 static bool write_image_file(PCWSTR destination, Encode encode)
 {
     // Encode beside the destination so a failed export leaves any existing file intact.
-    WCHAR folder[MAX_PATH];
-    wcscpy_s(folder, destination);
+    WCHAR folder[MAX_PATH] = {};
+    if (wcscpy_s(folder, destination) != 0)
+    {
+        return false;
+    }
     auto* filename = wcsrchr(folder, L'\\');
     if (!filename)
     {
@@ -178,8 +182,10 @@ static bool save_bitmap(const lunasvg::Bitmap& bitmap, PCWSTR destination, bool 
     });
 }
 
-bool save_svg_image(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg)
+bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp)
 {
+    if (webp)
+        return save_bitmap(webp->render(width, height, jpeg), destination, jpeg);
     auto doc = load_svg(source);
     return doc && save_bitmap(doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u), destination, jpeg);
 }
@@ -245,8 +251,10 @@ static bool copy_bitmap(HWND owner, lunasvg::Bitmap bitmap)
     return copied;
 }
 
-bool copy_svg_image(HWND owner, PCWSTR source, LONG width, LONG height)
+bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const WebpImage* webp)
 {
+    if (webp)
+        return copy_bitmap(owner, webp->render(width, height));
     auto doc = load_svg(source);
     return doc && copy_bitmap(owner, doc->renderToBitmap(width, height));
 }
@@ -283,7 +291,7 @@ bool save_animation_frame(PCWSTR destination, const BYTE* png, size_t size, bool
     return save_bitmap(bitmap, destination, true);
 }
 
-HBITMAP bitmap_from_svg(
+HBITMAP bitmap_from_image(
     PCWSTR fname,
     LONG max_width,
     LONG max_height,
@@ -292,17 +300,18 @@ HBITMAP bitmap_from_svg(
     LONG& height,
     bool checkerboard,
     BitmapScale scaling,
-    bool dark_checkerboard
+    bool dark_checkerboard,
+    const WebpImage* webp
     )
 {
-    auto doc = load_svg(fname);
-    if (!doc)
+    auto doc = webp || WebpImage::matches(fname) ? nullptr : load_svg(fname);
+    if (!doc && !webp)
     {
         return nullptr;
     }
 
-    auto doc_width = doc->width();
-    auto doc_height = doc->height();
+    auto doc_width = webp ? float(webp->width) : doc->width();
+    auto doc_height = webp ? float(webp->height) : doc->height();
     if (doc_width <= 0.0f || doc_height <= 0.0f)
     {
         return nullptr;
@@ -320,10 +329,12 @@ HBITMAP bitmap_from_svg(
     }
     auto w = LONG(doc_width * scale);
     auto h = LONG(doc_height * scale);
+    if (w <= 0 || h <= 0)
+        return nullptr;
     width = w;
     height = h;
 
-    auto bitmap = doc->renderToBitmap(w, h);
+    auto bitmap = webp ? webp->render(w, h) : doc->renderToBitmap(w, h);
     if (bitmap.isNull())
     {
         return nullptr;

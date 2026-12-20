@@ -1,14 +1,23 @@
-svg_wlx - SVG Lister Plugin for Total Commander
+svg_wlx 2.5 - SVG and WebP Viewer for Total Commander
 ================================================
 
 svg_wlx is a lister (WLX) plugin for [Total Commander](https://www.ghisler.com/index.htm)
-that renders SVG and SVGZ files in Lister and Quick View and as thumbnail
+that renders SVG, SVGZ and WebP files in Lister and Quick View and as thumbnail
 previews.
 
 This build is a **fork of the original svg_wlx plugin by Rocco Matano**
 (https://github.com/RoccoMatano/svg_wlx), with the rendering backend
 replaced to add much broader SVG compatibility. See "What's changed in
 this fork" below for details.
+
+What's new in 2.5
+-----------------
+
+Lister and Quick View now open static and animated WebP images. See
+[WebP in 2.5](#webp-in-25) for controls and upgrade instructions.
+SVGZ decompression uses 24 KiB less stack space per call and still supports
+up to 32 MiB of decompressed SVG data. The viewer also initializes the
+paths used for settings and checks file and folder names before export.
 
 
 Contents of this package
@@ -37,7 +46,7 @@ Configuration
 the plugin uses the defaults below. It must sit next to `svg_wlx.wlx` /
 `svg_wlx.wlx64` and share their base name. Only the interactive Lister
 preview is affected; Total Commander's file-list thumbnail preview always
-flattens transparent SVGs onto solid white.
+flattens transparent images onto solid white.
 
 For manual configuration, copy `svg_wlx_sample.ini` to `svg_wlx.ini` if
 you do not already have a settings file. The installer ZIP ships only the
@@ -47,7 +56,7 @@ sample, so upgrades preserve your existing `svg_wlx.ini`.
 |-------------------------------|-----------|------------------------------------------------------------------------|
 | `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
 | `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
-| `StartupZoom` | `90` | Initial zoom for newly opened SVGs, as a whole percentage of fit-to-window from 10 to 800. |
+| `StartupZoom` | `90` | Initial zoom for newly opened images, as a whole percentage of fit-to-window from 10 to 800. |
 
 Click the **Settings** gear beside **Save**, or right-click the preview
 and choose **Settings**. You can set the theme, initial zoom, and
@@ -61,22 +70,44 @@ The selected theme now provides the transparency background.
 Installation
 ------------
 
-**Automatic installation:** open this `.zip` inside Total Commander and
+**Automatic installation:** open `svg_wlx-2.5.zip` inside Total Commander and
 confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
 
-Select an SVG or SVGZ and use **F3** for Lister or **Ctrl+Q** for Quick View.
+Select an SVG, SVGZ or WebP file and use **F3** for Lister or **Ctrl+Q** for Quick View.
 
 **Manual:** copy `svg_wlx.wlx`/`svg_wlx.wlx64` into a folder (e.g.
 `%COMMANDER_PATH%\Plugins\wlx\svg_wlx\`), then in Total Commander go to
 *Configuration -> Options -> Plugins -> Lister (WLX)* and add the plugin,
 pointing at the appropriate binary for your Total Commander bitness.
 
-Static viewing uses standard Windows DLLs. Animation playback requires the
+Static viewing uses standard Windows DLLs. SVG animation playback requires the
 optional [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-If playback is unavailable, the viewer displays a static preview.
+If SVG playback is unavailable, the viewer displays a static preview.
 
+
+## WebP in 2.5
+
+Open a WebP file with **F3** or **Ctrl+Q**. The bundled libwebp decoder
+handles lossy, lossless and transparent images, including animations.
+WebP playback works without WebView2 or a separate Windows codec.
+
+Press **Space** to pause or resume playback. Pause before copying a frame
+or saving it as PNG or JPEG. PNG preserves transparency. JPEG uses a white
+background. File-list thumbnails show the first frame.
+
+WebP files can be up to 128 MiB with up to 67,108,864 pixels per canvas.
+The viewer renders up to 8192 pixels per side.
+
+### If Lister shows hexadecimal data after an upgrade
+
+1. In **Configuration > Options > Plugins > Lister (WLX)**, check the
+   detection string for `svg_wlx.wlx`. Set it to
+   `EXT="SVG" | EXT="SVGZ" | EXT="WEBP"`.
+2. Check Lister's view mode for `*.webp`. If it forces Explorer preview
+   (mode 8), select `svg_wlx.wlx` for that file type instead.
+3. Restart Total Commander and reopen a WebP file with **F3**.
 
 Zoom and pan
 ------------
@@ -90,7 +121,7 @@ Zoom and pan
   the same controls without a keyboard or wheel.
 - **F key** or **double-click** resets zoom/pan to fit-to-window.
 - **1:1** in the toolbar or **Original Size** in the right-click menu resets
-  zoom and pan to the SVG's native pixel size.
+  zoom and pan to the image's native pixel size.
 - The mouse cursor becomes an **open hand** while hovering over a
   zoomed-in image (signaling it can be dragged) and a **closed hand**
   while actively dragging it — the typical pan-cursor convention.
@@ -152,7 +183,7 @@ The bundled LunaSVG version skips `<filter>` effects such as
 `feGaussianBlur` and `feDropShadow`. The base shapes and colors still
 render in the static viewer.
 
-The installer and Lister detection register `.svg` and `.svgz` files.
+The installer and Lister detection register `.svg`, `.svgz` and `.webp` files.
 The plugin expands gzip-compressed SVGZ markup in memory using statically linked
 zlib. It accepts up to 64 MiB of compressed data and 32 MiB after decompression.
 Static viewing, thumbnail rendering, copying, saving, and animation detection

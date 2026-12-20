@@ -167,6 +167,7 @@
   <ItemGroup>
     <ClInclude Include="src\animation_view.h" />
     <ClInclude Include="src\bmp_from_svg.h" />
+    <ClInclude Include="src\webp_image.h" />
     <ClInclude Include="src\listplug.h" />
     <ClInclude Include="src\pch.h" />
     <ClInclude Include="src\resource.h" />
@@ -175,10 +176,17 @@
   <ItemGroup>
     <ClCompile Include="src\animation_view.cpp" />
     <ClCompile Include="src\bmp_from_svg.cpp" />
+    <ClCompile Include="src\webp_image.cpp">
+      <AdditionalIncludeDirectories>$(ProjectDir)third_party\libwebp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
     <ClCompile Include="src\svg_source.cpp" />
     <ClCompile Include="src\svg_wlx.cpp" />
   </ItemGroup>
   <ItemGroup>
+    <ClCompile Include="third_party\libwebp\src\*\*.c">
+      <AdditionalIncludeDirectories>$(ProjectDir)third_party\libwebp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <PreprocessorDefinitions>WEBP_STATIC;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
     <ClCompile Include="third_party\zlib\adler32.c" />
     <ClCompile Include="third_party\zlib\crc32.c" />
     <ClCompile Include="third_party\zlib\inffast.c" />
