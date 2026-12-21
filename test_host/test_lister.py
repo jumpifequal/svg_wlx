@@ -1,0 +1,38 @@
+"""Build matching native Lister hosts and exercise both Release plugins."""
+import os
+from pathlib import Path
+import subprocess
+
+from PIL import Image
+
+
+def main():
+    root = Path(__file__).resolve().parents[1]
+    work = root / "build/lister-tests"
+    work.mkdir(parents=True, exist_ok=True)
+    fixture = work / "small.webp"
+    animated = work / "animated.webp"
+    red = Image.new("RGB", (160, 80), "red")
+    red.save(fixture, lossless=True)
+    red.save(animated, save_all=True, append_images=[Image.new("RGB", red.size, "blue")],
+             duration=100, loop=0, lossless=True)
+    vswhere = Path(os.environ["ProgramFiles(x86)"]) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    vcvars = subprocess.check_output(
+        [vswhere, "-latest", "-find", r"VC\Auxiliary\Build\vcvarsall.bat"], text=True
+    ).strip()
+    for arch, dll in (("x86", "x32/Release/svg_wlx.wlx"), ("x64", "x64/Release/svg_wlx.wlx64")):
+        print(f"Testing {dll}", flush=True)
+        profile = work / arch
+        profile.mkdir(exist_ok=True)
+        env = dict(os.environ, TEMP=str(work), TMP=str(work), LOCALAPPDATA=str(profile),
+                   WEBVIEW2_USER_DATA_FOLDER=str(profile / "WebView2"), VSCMD_SKIP_SENDTELEMETRY="1")
+        exe = f"test{arch}.exe"
+        subprocess.run(
+            f'call "{vcvars}" {arch} >nul && cl /nologo /EHsc /std:c++17 /DUNICODE /D_UNICODE '
+            f'../../test_host/test_lister.cpp user32.lib gdi32.lib /Fo:test{arch}.obj /Fe:{exe}',
+            cwd=work, env=env, shell=True, check=True)
+        subprocess.run([work / exe, root / dll, fixture, animated], cwd=root, env=env, check=True)
+
+
+if __name__ == "__main__":
+    main()

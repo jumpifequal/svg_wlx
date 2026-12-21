@@ -4,7 +4,7 @@ class WebpImage;
 
 ////////////////////////////////////////////////////////////////////////////////
 
-enum class BitmapScale { Fit, Original };
+enum class BitmapScale { Fit, FitLargerOnly, Original };
 
 HBITMAP bitmap_from_image(
     PCWSTR fname,

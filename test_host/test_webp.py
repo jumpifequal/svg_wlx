@@ -72,5 +72,6 @@ with tempfile.TemporaryDirectory(dir=root / "test_host") as folder:
     path.write_bytes(path.read_bytes()[:20])
     assert not preview(str(path), 32, 32, None, 0)
 check(root / "src/svg.svg")
+check(root / "samples/Koi_carp_2.svg")
 check(root / "samples/bouncing-circles.svgz")
 print("WebP, SVG and SVGZ previews passed")

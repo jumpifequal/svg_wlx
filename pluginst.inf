@@ -7,4 +7,4 @@ file=svg_wlx.wlx
 defaultdir=svg_wlx
 defaultextension=svg;svgz;webp
 defaultfilter=EXT="SVG" | EXT="SVGZ" | EXT="WEBP"
-version=2.5
+version=2.6

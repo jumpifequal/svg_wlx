@@ -5,6 +5,8 @@
 #include "resource.h"
 
 #include <commdlg.h>
+#include <commctrl.h>
+#pragma comment(lib, "comctl32.lib")
 #include <windowsx.h>
 
 #include <algorithm>
@@ -59,6 +61,7 @@ struct DisplaySettings
     ColorTheme theme = ColorTheme::Windows;
     bool checkerboard = true;
     WORD startup_zoom = DEFAULT_STARTUP_ZOOM;
+    bool follow_lister = true;
 };
 
 static constexpr PCWSTR THEME_LABELS[] = {
@@ -88,6 +91,7 @@ static DisplaySettings load_display_settings()
         return result;
     }
 
+    result.follow_lister = GetPrivateProfileIntW(L"Display", L"FollowLister", 1, path) != 0;
     result.checkerboard = GetPrivateProfileIntW(L"Display", L"Checkerboard", 1, path) != 0;
     WCHAR value[16];
     if (GetPrivateProfileStringW(L"Display", L"colorTheme", L"0", value, _countof(value), path) == 1
@@ -133,7 +137,8 @@ static bool save_display_settings(DisplaySettings settings)
     SettingEntry entries[] = {
         { L"colorTheme", theme },
         { L"Checkerboard", settings.checkerboard ? L"1" : L"0" },
-        { L"StartupZoom", zoom }
+        { L"StartupZoom", zoom },
+        { L"FollowLister", settings.follow_lister ? L"1" : L"0" }
     };
     for (auto& entry : entries)
     {
@@ -305,6 +310,8 @@ struct SvgCtxt
     std::shared_ptr<AnimationView> animation;
     std::shared_ptr<WebpImage> webp;
     BitmapScale scaling;
+    BitmapScale lister_scaling;
+    HWND tooltip;
     bool    tc_dark;       // lcp_darkmode from the host
     bool    dark;          // resolved palette for this window
     bool    checkerboard;
@@ -564,6 +571,24 @@ static void refresh_display_settings(SvgCtxt* ctxt, HWND hwnd)
     }
 }
 
+static BitmapScale lister_scale(int flags)
+{
+    if (flags & lcp_fitlargeronly)
+        return BitmapScale::FitLargerOnly;
+    return (flags & lcp_fittowindow) ? BitmapScale::Fit : BitmapScale::Original;
+}
+
+static void initial_view(SvgCtxt* ctxt, int flags, const DisplaySettings& settings)
+{
+    ctxt->lister_scaling = lister_scale(flags);
+    ctxt->scaling = settings.follow_lister ? ctxt->lister_scaling : BitmapScale::Fit;
+    ctxt->zoom = settings.follow_lister ? 1.0f : settings.startup_zoom / 100.0f;
+    ctxt->pan_x = ctxt->pan_y = ctxt->wheel_accum = 0;
+    ctxt->tc_dark = (flags & lcp_darkmode) != 0;
+    ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
+    ctxt->checkerboard = settings.checkerboard;
+}
+
 static void reset_zoom(SvgCtxt* ctxt, HWND hwnd, BitmapScale scaling = BitmapScale::Fit)
 {
     ctxt->zoom = 1.0f;
@@ -703,6 +728,8 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
             SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
         }
         SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_SETCURSEL, static_cast<WPARAM>(settings.theme), 0);
+        CheckDlgButton(dialog, IDC_FOLLOW_LISTER, settings.follow_lister ? BST_CHECKED : BST_UNCHECKED);
+        EnableWindow(GetDlgItem(dialog, IDC_STARTUP_ZOOM), !settings.follow_lister);
         SetDlgItemInt(dialog, IDC_STARTUP_ZOOM, settings.startup_zoom, FALSE);
         CheckDlgButton(dialog, IDC_CHECKERBOARD, settings.checkerboard ? BST_CHECKED : BST_UNCHECKED);
         return TRUE;
@@ -711,6 +738,10 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
     {
         switch (LOWORD(wp))
         {
+        case IDC_FOLLOW_LISTER:
+            EnableWindow(GetDlgItem(dialog, IDC_STARTUP_ZOOM),
+                IsDlgButtonChecked(dialog, IDC_FOLLOW_LISTER) != BST_CHECKED);
+            return TRUE;
         case IDOK:
         {
             auto selected = SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_GETCURSEL, 0, 0);
@@ -721,6 +752,9 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
             WCHAR text[16];
             auto length = GetDlgItemTextW(dialog, IDC_STARTUP_ZOOM, text, _countof(text));
             auto zoom = length < _countof(text) - 1 ? parse_startup_zoom(text) : 0;
+            bool follow = IsDlgButtonChecked(dialog, IDC_FOLLOW_LISTER) == BST_CHECKED;
+            if (!zoom && follow)
+                zoom = display_settings().load().startup_zoom;
             if (!zoom)
             {
                 MessageBoxW(dialog, L"Enter an initial zoom from 10 to 800.",
@@ -731,7 +765,7 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
                 return TRUE;
             }
             DisplaySettings settings{ static_cast<ColorTheme>(selected),
-                IsDlgButtonChecked(dialog, IDC_CHECKERBOARD) == BST_CHECKED, static_cast<WORD>(zoom) };
+                IsDlgButtonChecked(dialog, IDC_CHECKERBOARD) == BST_CHECKED, static_cast<WORD>(zoom), follow };
             if (!save_display_settings(settings))
             {
                 MessageBoxW(dialog, L"Could not save your settings to svg_wlx.ini.",
@@ -856,6 +890,41 @@ static ToolbarIcon toolbar_hit_test(HWND hwnd, POINT pt, const SvgCtxt* ctxt)
         }
     }
     return ICON_COUNT;
+}
+
+static void update_tooltips(SvgCtxt* ctxt, HWND hwnd, bool create = false)
+{
+    if (create)
+    {
+        INITCOMMONCONTROLSEX controls{ sizeof(controls), ICC_WIN95_CLASSES };
+        InitCommonControlsEx(&controls);
+        ctxt->tooltip = CreateWindowExW(WS_EX_TOPMOST, TOOLTIPS_CLASSW, nullptr,
+            WS_POPUP | TTS_ALWAYSTIP | TTS_NOPREFIX, CW_USEDEFAULT, CW_USEDEFAULT,
+            CW_USEDEFAULT, CW_USEDEFAULT, hwnd, nullptr, hinst(), nullptr);
+    }
+    if (!ctxt->tooltip)
+        return;
+
+    static constexpr PCWSTR labels[] = {
+        L"Zoom in (+)", L"Zoom out (-)", L"Fit to window (F)", L"Original size (1:1)",
+        L"Copy image (Ctrl+C)", L"Save image as...", L"Settings", L"Play / pause animation (Space)"
+    };
+    static_assert(_countof(labels) == ICON_COUNT);
+    RECT client;
+    GetClientRect(hwnd, &client);
+    // Hosts without a v6 common-controls manifest reject the larger v3 structure.
+    TOOLINFOW tool{ TTTOOLINFOW_V2_SIZE };
+    tool.hwnd = hwnd;
+    tool.uFlags = TTF_SUBCLASS;
+    for (int i = 0; i < ICON_COUNT; ++i)
+    {
+        tool.uId = i + 1;
+        tool.lpszText = const_cast<PWSTR>(labels[i]);
+        bool visible = i == ICON_PLAYBACK ? animation_visible(ctxt) : i == ICON_SETTINGS || ctxt->bitmap;
+        tool.rect = visible ? toolbar_rect(client.right, static_cast<ToolbarIcon>(i)) : RECT{};
+        SendMessageW(ctxt->tooltip, create ? TTM_ADDTOOLW : TTM_NEWTOOLRECTW,
+            0, reinterpret_cast<LPARAM>(&tool));
+    }
 }
 
 static void draw_toolbar_button(HDC hdc, const RECT& r, ToolbarIcon icon, const ViewerColors& colors,
@@ -1219,6 +1288,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
             get_image_area(hwnd, ctxt, rc);
             if (ctxt->client_cx != rc.right - rc.left || ctxt->client_cy != rc.bottom - rc.top)
                 render_for_client(ctxt, hwnd);
+            update_tooltips(ctxt, hwnd);
             InvalidateRect(hwnd, nullptr, false);
         }
         return 0;
@@ -1250,11 +1320,14 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SETCURSOR:
         if (ctxt && LOWORD(lp) == HTCLIENT)
         {
+            POINT pt;
+            const bool over_button = GetCursorPos(&pt) && ScreenToClient(hwnd, &pt)
+                && toolbar_hit_test(hwnd, pt, ctxt) != ICON_COUNT;
             if (ctxt->panning)
             {
                 SetCursor(closed_hand_cursor());
             }
-            else if (ctxt->bitmap
+            else if (!over_button && ctxt->bitmap
                 && (ctxt->width > ctxt->client_cx || ctxt->height > ctxt->client_cy))
             {
                 SetCursor(open_hand_cursor());
@@ -1271,6 +1344,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         if (ctxt)
         {
             render_for_client(ctxt, hwnd);
+            update_tooltips(ctxt, hwnd);
             InvalidateRect(hwnd, nullptr, false);
         }
         return 0;
@@ -1433,6 +1507,8 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_DESTROY:
         if (ctxt)
         {
+            if (ctxt->tooltip)
+                DestroyWindow(ctxt->tooltip);
             update_keyboard_shortcuts(ctxt, false);
             KillTimer(hwnd, WEBP_TIMER);
             KillTimer(hwnd, COLOR_THEME_TIMER);
@@ -1527,14 +1603,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         ctxt->bitmap = nullptr;
         ctxt->client_cx = 0;
         ctxt->client_cy = 0;
-        ctxt->zoom = settings.startup_zoom / 100.0f;
-        ctxt->pan_x = 0;
-        ctxt->pan_y = 0;
-        ctxt->scaling = BitmapScale::Fit;
-        ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-        ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
-        ctxt->checkerboard = settings.checkerboard;
-        ctxt->wheel_accum = 0;
+        initial_view(ctxt, flags, settings);
         ctxt->panning = false;
         ctxt->last_mouse.x = width / 2;
         ctxt->last_mouse.y = height / 2;
@@ -1547,6 +1616,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         update_keyboard_shortcuts(ctxt, true);
         open_animation(ctxt, hwnd);
         render_for_client(ctxt, hwnd, true);
+        update_tooltips(ctxt, hwnd, true);
         // A Lister child may not receive the Windows theme broadcast sent to
         // top-level windows. Also picks up settings changes from other views.
         SetTimer(hwnd, COLOR_THEME_TIMER, 1000, nullptr);
@@ -1603,14 +1673,9 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
     const auto settings = display_settings().load();
     wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
     open_animation(ctxt, svg_wnd);
-    ctxt->zoom = settings.startup_zoom / 100.0f;
-    ctxt->pan_x = 0;
-    ctxt->pan_y = 0;
-    ctxt->scaling = BitmapScale::Fit;
-    ctxt->tc_dark = (flags & lcp_darkmode) != 0;
-    ctxt->dark = use_dark_colors(settings.theme, ctxt->tc_dark);
-    ctxt->checkerboard = settings.checkerboard;
+    initial_view(ctxt, flags, settings);
     render_for_client(ctxt, svg_wnd, true);
+    update_tooltips(ctxt, svg_wnd);
     InvalidateRect(svg_wnd, nullptr, false);
     return ctxt->bitmap ? LISTPLUGIN_OK : LISTPLUGIN_ERROR;
 }
@@ -1652,15 +1717,19 @@ PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
         if (ctxt)
         {
             auto tc_dark = (Parameter & lcp_darkmode) != 0;
-            if (tc_dark != ctxt->tc_dark)
+            auto scaling = lister_scale(Parameter);
+            if (scaling != ctxt->lister_scaling)
+            {
+                ctxt->lister_scaling = scaling;
+                ctxt->tc_dark = tc_dark;
+                ctxt->dark = use_dark_colors(display_settings().load().theme, tc_dark);
+                reset_zoom(ctxt, ListWin, scaling);
+            }
+            else if (tc_dark != ctxt->tc_dark)
             {
                 // A theme-only notification can also carry the current fit flag.
                 ctxt->tc_dark = tc_dark;
                 refresh_display_settings(ctxt, ListWin);
-            }
-            else if (Parameter & lcp_fittowindow)
-            {
-                reset_zoom(ctxt, ListWin);
             }
         }
     }

@@ -1,5 +1,5 @@
 ![svg_wlx](src/svg.svg "SVG")
-# svg_wlx 2.5
+# svg_wlx 2.6
 
 [![License - MIT](https://img.shields.io/badge/license-MIT-green)](https://spdx.org/licenses/MIT.html)
 [![Platform - Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.ghisler.com/index.htm)
@@ -23,14 +23,13 @@ I wrote it because I wanted something similar to
 different.
 
 
-## What's new in 2.5
+## What's new in 2.6
 
-- View static and animated WebP files in Lister and Quick View. Press
-  **Space** to pause an animation before copying or saving a frame.
-- Opening an SVGZ uses 24 KiB less stack space on the viewer thread.
-  The decompressed size limit remains 32 MiB.
-- The viewer initializes file paths when reading and writing settings
-  and checks that it can copy the file and folder names before export.
+- SVG, SVGZ and WebP files now follow Lister's image sizing by default.
+  **Fit only larger images to window** keeps small images at their original size.
+  To keep using your custom zoom, clear **Use Lister image sizing on open** in Settings.
+- Hover over a toolbar button to see its action and any keyboard shortcut.
+- The pointer stays an arrow over toolbar buttons even when you zoom in far enough to pan.
 
 Features
 --------
@@ -42,14 +41,20 @@ Features
   (10%-800%, centered on the cursor), click-and-drag to pan, on-screen
   zoom/fit buttons, **F** or double-click to fit the image to the window.
   Use the **1:1** toolbar button or right-click and choose **Original Size**
-  to return to the SVG's native pixel size.
+  to return to the image's native pixel size. Hover over a toolbar button
+  for its description and keyboard shortcut where available.
+- By default SVG, SVGZ and WebP files follow Lister's image sizing.
+  **Fit image to window** scales in either direction. **Fit only larger
+  images to window** prevents enlargement. With both off, images open
+  at their original size.
 - Transparent backgrounds render as a light/dark checkerboard (the usual
   image-editor convention), configurable via `svg_wlx.ini`.
 - Click the **Settings** gear next to **Save**, or choose **Settings** from
   the right-click menu. The dialog lets you follow Windows (the default),
   follow Total Commander, or always use light or dark colors. You can also
-  toggle the checkerboard and set **Initial zoom** from 10% to 800% of
-  fit-to-window. The default is **90%**. **OK** saves the settings to
+  toggle the checkerboard. Clear **Use Lister image sizing on open** to
+  set **Initial zoom** from 10% to 800% of fit-to-window (preset **90%**).
+  **OK** saves the settings to
   `svg_wlx.ini`, and the zoom applies to the next drawing you open.
 - Use the **Save** toolbar button or right-click and choose **Save Image As**
   to export the full image at the current zoom. PNG is the default and
@@ -92,7 +97,7 @@ row shows it paused, with Copy and Save enabled.
 Installation
 ------------
 
-Download [svg_wlx-2.5.zip](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_250/svg_wlx-2.5.zip),
+Download [svg_wlx-2.6.zip](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_260/svg_wlx-2.6.zip),
 open it inside Total Commander and confirm installation. The ZIP includes
 both the 32-bit and 64-bit plugins. Upgrades preserve your existing
 `svg_wlx.ini` because the installer ships only `svg_wlx_sample.ini`.
@@ -102,7 +107,7 @@ See the [installation guide](DIST_README.md#installation) for manual setup
 and [configuration](DIST_README.md#configuration) for the INI keys.
 
 
-## WebP in 2.5
+## WebP playback
 
 Open a WebP file with **F3** or **Ctrl+Q**. The bundled libwebp decoder
 handles lossy, lossless and transparent images, including animations.
@@ -146,6 +151,12 @@ repository root with Pillow installed. A 64-bit Python interpreter tests
 the x64 plugin and a 32-bit interpreter tests Win32. The test checks WebP
 detection, colors, transparency, animation controls and truncated input,
 then verifies that SVG and SVGZ previews still render.
+
+Run `python -B test_host/test_lister.py` from the repository root with MSVC,
+Pillow and WebView2 installed to test both Release builds with one Python
+interpreter. The native hosts check WebP sizing, cursor changes, toolbar
+tooltips, SVGZ previews and the preview and playback startup of
+`samples/Koi_carp_2.svg`.
 
 
 Credits and license

@@ -7,8 +7,9 @@
 #define IDC_COLOR_THEME     1001
 #define IDC_CHECKERBOARD    1002
 #define IDC_STARTUP_ZOOM    1003
+#define IDC_FOLLOW_LISTER   1004
 
-#define VER_FILEVERSION                 2,5,0,0
-#define VER_FILEVERSION_STR             "2.5\0"
+#define VER_FILEVERSION                 2,6,0,0
+#define VER_FILEVERSION_STR             "2.6\0"
 #define VER_PRODUCTVERSION              VER_FILEVERSION
 #define VER_PRODUCTVERSION_STR          VER_FILEVERSION_STR

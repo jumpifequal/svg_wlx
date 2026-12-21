@@ -1,4 +1,4 @@
-svg_wlx 2.5 - SVG and WebP Viewer for Total Commander
+svg_wlx 2.6 - SVG and WebP Viewer for Total Commander
 ================================================
 
 svg_wlx is a lister (WLX) plugin for [Total Commander](https://www.ghisler.com/index.htm)
@@ -10,15 +10,14 @@ This build is a **fork of the original svg_wlx plugin by Rocco Matano**
 replaced to add much broader SVG compatibility. See "What's changed in
 this fork" below for details.
 
-What's new in 2.5
+What's new in 2.6
 -----------------
 
-Lister and Quick View now open static and animated WebP images. See
-[WebP in 2.5](#webp-in-25) for controls and upgrade instructions.
-SVGZ decompression uses 24 KiB less stack space per call and still supports
-up to 32 MiB of decompressed SVG data. The viewer also initializes the
-paths used for settings and checks file and folder names before export.
-
+- SVG, SVGZ and WebP files now follow Lister's image sizing by default.
+  **Fit only larger images to window** keeps small images at their original size.
+  To keep using your custom zoom, clear **Use Lister image sizing on open** in Settings.
+- Hover over a toolbar button to see its action and any keyboard shortcut.
+- The pointer stays an arrow over toolbar buttons even when you zoom in far enough to pan.
 
 Contents of this package
 -------------------------
@@ -56,6 +55,7 @@ sample, so upgrades preserve your existing `svg_wlx.ini`.
 |-------------------------------|-----------|------------------------------------------------------------------------|
 | `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
 | `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
+| `FollowLister` | `1` | Use Lister image sizing on open. Set to 0 to use StartupZoom instead. |
 | `StartupZoom` | `90` | Initial zoom for newly opened images, as a whole percentage of fit-to-window from 10 to 800. |
 
 Click the **Settings** gear beside **Save**, or right-click the preview
@@ -70,7 +70,7 @@ The selected theme now provides the transparency background.
 Installation
 ------------
 
-**Automatic installation:** open `svg_wlx-2.5.zip` inside Total Commander and
+**Automatic installation:** open `svg_wlx-2.6.zip` inside Total Commander and
 confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
@@ -87,7 +87,7 @@ optional [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/micro
 If SVG playback is unavailable, the viewer displays a static preview.
 
 
-## WebP in 2.5
+## WebP playback
 
 Open a WebP file with **F3** or **Ctrl+Q**. The bundled libwebp decoder
 handles lossy, lossless and transparent images, including animations.
@@ -125,8 +125,11 @@ Zoom and pan
 - The mouse cursor becomes an **open hand** while hovering over a
   zoomed-in image (signaling it can be dragged) and a **closed hand**
   while actively dragging it — the typical pan-cursor convention.
-- Drawings open at **90% of fit-to-window** by default. Opening or switching
-  files uses the percentage set in **Initial zoom**.
+- By default, images follow Lister. **Fit image to window** scales up or
+  down. **Fit only larger images to window** prevents enlargement. With
+  both off, images open at their original size. To use **Initial zoom**
+  instead, clear **Use Lister image sizing on open** in Settings.
+- Hover over a toolbar button for its description and available shortcut.
 
 Copy an image
 -------------
