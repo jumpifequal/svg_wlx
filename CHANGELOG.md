@@ -1,25 +1,11 @@
 # Changelog
 
-This file records changes to the svg_wlx viewer for Total Commander.
+## v2.6 - Lister image sizing and toolbar improvements
 
-New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and target [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Earlier releases retain their original format.
-
-## [Unreleased](https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_260...HEAD)
-
-## [2.6.0](https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_250...svg_wlx_260) - 2026-12-21
-
-### Added
-
-- Toolbar tooltips describe each button and show keyboard shortcuts where available.
-
-### Changed
-
-- SVG, SVGZ and WebP files now follow Lister's **Fit image to window** and **Fit only larger images to window** options by default. With both off, images open at their original size.
-- Clear **Use Lister image sizing on open** in Settings to use your saved **Initial zoom** percentage.
-
-### Fixed
-
-- The pointer stays an arrow over toolbar buttons when the image is large enough to pan.
+* SVG, SVGZ and WebP files now follow Lister's **Fit image to window** and **Fit only larger images to window** settings by default. With both options off, images open at their original size.
+* To use your saved **Initial zoom** percentage, clear **Use Lister image sizing on open** in Settings.
+* Hover over a toolbar button to see its action and keyboard shortcut, where available.
+* The pointer stays an arrow over toolbar buttons even when the image is large enough to pan.
 
 ## v2.5 - WebP support and SVGZ improvements
 
