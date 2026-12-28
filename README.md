@@ -1,5 +1,5 @@
 ![svg_wlx](src/svg.svg "SVG")
-# svg_wlx 2.6
+# svg_wlx 2.7
 
 [![License - MIT](https://img.shields.io/badge/license-MIT-green)](https://spdx.org/licenses/MIT.html)
 [![Platform - Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.ghisler.com/index.htm)
@@ -23,13 +23,13 @@ I wrote it because I wanted something similar to
 different.
 
 
-## What's new in 2.6
+## What's new in 2.7
 
-- SVG, SVGZ and WebP files now follow Lister's image sizing by default.
-  **Fit only larger images to window** keeps small images at their original size.
-  To keep using your custom zoom, clear **Use Lister image sizing on open** in Settings.
-- Hover over a toolbar button to see its action and any keyboard shortcut.
-- The pointer stays an arrow over toolbar buttons even when you zoom in far enough to pan.
+- When WebView2 is unavailable, the [native player](#svg-playback-without-webview2)
+  can play a subset of SMIL and CSS animations in SVG and SVGZ files.
+- Set `AnimationEngine` in `svg_wlx.ini` to choose automatic playback, native
+  playback only or WebView2 only. The existing playback and export controls
+  work with either engine.
 
 Features
 --------
@@ -62,8 +62,9 @@ Features
 - Use the **Copy** toolbar button, **Ctrl+C**, or **Copy Image** in the
   right-click menu to copy the full image at the current zoom. The clipboard
   bitmap carries transparency for apps that support it.
-- Plays SMIL and CSS animations with the optional Microsoft Edge WebView2
-  Runtime. Press **Space** with the viewer focused, use the **Pause/Play**
+- Prefers Microsoft Edge WebView2 for SMIL and CSS animations and tries a
+  [native subset](#svg-playback-without-webview2) when unavailable.
+  Press **Space** with the viewer focused, use the **Pause/Play**
   toolbar button, or open the right-click menu.
   Pause playback to enable **Copy** and **Save** for the full current frame.
   The viewer shows a static preview when playback is unavailable.
@@ -86,7 +87,7 @@ row shows it paused, with Copy and Save enabled.
 - The bundled static renderer skips SVG filter effects such as Gaussian
   blur and drop shadows. File-list thumbnails use the static renderer and
   flatten transparency onto white.
-- Animated SVG previews use the optional
+- Animated SVG previews prefer the optional
   [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
   for declarative animation. Scripts in SVGs and external resources are
   blocked.
@@ -94,10 +95,88 @@ row shows it paused, with Copy and Save enabled.
   32 MiB. Try the [compressed SMIL sample](samples/bouncing-circles.svgz).
 
 
+### Choosing the SVG animation engine
+
+Open a file in Lister (**F3**) or Quick View (**Ctrl+Q**). If an existing
+writable `svg_wlx.ini` lacks the key, the viewer adds `AnimationEngine=auto`
+under `[Display]`. Existing values are preserved. A missing INI is left
+absent and a read-only INI is left unchanged. Thumbnails never update the INI.
+
+To force native playback, edit `svg_wlx.ini` next to the plugin. If needed,
+copy `svg_wlx_sample.ini` to `svg_wlx.ini` first. Change the key in the
+existing section instead of adding a second section.
+
+```ini
+[Display]
+AnimationEngine=native
+```
+
+| Value | Playback |
+| --- | --- |
+| `auto` (default) | Try WebView2 first. If unavailable, try the native player. |
+| `native` | Always use the built-in player, even if WebView2 is installed. |
+| `webview2` | Use WebView2 only. Show a static preview if it cannot start. |
+
+This INI-only setting is read when you open or switch to an animated SVG or
+SVGZ. Reopen the current file to apply a change. Values are case-insensitive.
+Missing or invalid values select `auto`. WebP and thumbnails are unaffected.
+
+### SVG playback without WebView2
+
+In `auto` mode, the viewer tries its built-in LunaSVG/PlutoVG player if
+WebView2 is missing, disabled at build time or fails to start. Native playback
+requires no separate runtime.
+
+| Supported natively | Limits |
+| --- | --- |
+| SMIL `animate` | Numeric `values` or `from`/`to` for `x`, `y`, `cx`, `cy`, `r`, `opacity`, `fill-opacity`, and `d` paths with matching normalized segments. Equal time intervals with linear or `keySplines` interpolation. |
+| SMIL transforms and motion | `animateTransform` with scale, translate or rotate. Paced `animateMotion` on a single inline path, optionally with `rotate="auto"`. The trajectory is approximated by line segments. |
+| SMIL timing | Parent element targets, numeric `begin` offsets, `dur` in seconds or milliseconds and `repeatCount="indefinite"`. A simple `set` can hide a group with `display="none"` alongside these animations. |
+| CSS | A single class selector with `animation: name duration [linear] infinite`. Explicit start and end keyframes, `translateX` or `translateY` in pixels, linear or cubic Bézier timing per segment. |
+
+Finite repeats, event timing, color animation, `mpath`, complex CSS selectors,
+alternate directions and general animation composition are outside this subset.
+Unsupported tracks can leave a static preview with an **Animation unavailable**
+notice. Mixed documents may render only partially. LunaSVG skips SVG filters,
+so blurred shadows can look different. Native playback targets about 30 fps
+and redraws on the CPU. High zoom and complex files can reduce the frame rate.
+The player accepts up to 32 MiB of SVG markup and limits track and path complexity.
+Thumbnails stay static. Pause playback to copy or save the current frame.
+
+**Windows XP:** The native player has no WebView2 dependency. A previous
+plugin build was reported working on real XP hardware. Playback with this
+new fallback has not been verified on XP. Compatibility depends on the
+particular plugin binary and Windows environment.
+
+### Checking playback and troubleshooting
+
+With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_270/samples)
+in Lister. Use **Space** to pause and resume. While paused, **Ctrl+C** copies
+the full frame and **Save** exports PNG or JPEG.
+
+| Sample | Expected native playback |
+| --- | --- |
+| `Koi_carp_2.svg` | Two fish swim along curved paths, turn and change shape. The browser compatibility panel disappears. |
+| `svgShadow animated.svg` | The colored layers of the letters move vertically with staggered CSS timing. |
+| `bouncing-circles.svgz` | Three circles bounce with different start times. |
+| `css-animation.svg` | Static preview. The alternating CSS direction requires WebView2. |
+
+**Animation unavailable - showing a static preview** means the selected
+engine could not play the file. Check the INI next to the loaded plugin,
+switch to `auto` and reopen the file. For unsupported native effects, try
+`webview2` with the runtime installed. If the Koi drawing mentions Internet
+Explorer, that text belongs to the SVG itself. The plugin does not use
+Internet Explorer.
+
+Try [Koi carp](samples/Koi_carp_2.svg) for motion and shape changes,
+[svgShadow](samples/svgShadow%20animated.svg) for CSS easing and
+[bouncing circles](samples/bouncing-circles.svgz) for compressed SMIL.
+[CSS slide](samples/css-animation.svg) requires WebView2 for alternate playback.
+
 Installation
 ------------
 
-Download [svg_wlx-2.6.zip](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_260/svg_wlx-2.6.zip),
+Download the plugin ZIP from [Releases](https://github.com/jumpifequal/svg_wlx/releases),
 open it inside Total Commander and confirm installation. The ZIP includes
 both the 32-bit and 64-bit plugins. Upgrades preserve your existing
 `svg_wlx.ini` because the installer ships only `svg_wlx_sample.ini`.
@@ -136,12 +215,12 @@ Open `svg_wlx.sln` in Visual Studio and build the `Release` configuration
 for `Win32` and/or `x64` — no Python, SCons, or other tooling required
 beyond a standard MSVC C++ toolchain for static viewing. LunaSVG, PlutoVG, libwebp and zlib
 are vendored under `third_party/` and build as part of the same project.
-For SVG animation support, extract the
+For the optional browser backend, extract the
 [Microsoft.Web.WebView2 1.0.3537.50 NuGet package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50)
 into `build/deps/Microsoft.Web.WebView2.1.0.3537.50`. MSBuild detects the SDK
 there. On the command line, `/p:WebView2SdkDir=<path>` points to another
-extracted copy, and `/p:EnableWebView2=false` disables SVG animation playback.
-Builds with SVG animation support statically link the WebView2 loader into both
+extracted copy, and `/p:EnableWebView2=false` selects native playback only.
+Builds with WebView2 support statically link the WebView2 loader into both
 plugin binaries. Static viewing uses standard Windows DLLs.
 
 ### Regression tests
@@ -152,11 +231,21 @@ the x64 plugin and a 32-bit interpreter tests Win32. The test checks WebP
 detection, colors, transparency, animation controls and truncated input,
 then verifies that SVG and SVGZ previews still render.
 
-Run `python -B test_host/test_lister.py` from the repository root with MSVC,
-Pillow and WebView2 installed to test both Release builds with one Python
+Run `python -B test_host/test_lister.py` from the repository root with MSVC
+and Pillow installed to test both Release builds with one Python
 interpreter. The native hosts check WebP sizing, cursor changes, toolbar
 tooltips, SVGZ previews and the preview and playback startup of
-`samples/Koi_carp_2.svg`.
+`samples/Koi_carp_2.svg`. They also force WebView2 startup to fail and check
+native controls, navigation and fallback to a static preview. Isolated plugin
+copies exercise the three engine modes, invalid values and INI upgrades
+without changing the installed settings.
+
+Run `python -B test_host/test_native.py` after both Release builds. It links
+against the Release objects, compares pixels at fixed times, verifies pause and
+loop boundaries, and writes preview frames under `build/native-tests/`.
+The vendored LunaSVG parser has a small optional `AnimationSource` hook that
+collects SMIL tags with their parent elements and the embedded stylesheet.
+Preserve this hook when updating LunaSVG.
 
 
 Credits and license

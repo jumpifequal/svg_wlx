@@ -4,6 +4,7 @@
 #include <commctrl.h>
 #include <cstdio>
 #include <cassert>
+#include <initializer_list>
 
 static BOOL CALLBACK find_tooltip(HWND window, LPARAM data)
 {
@@ -21,7 +22,7 @@ static BOOL CALLBACK find_tooltip(HWND window, LPARAM data)
 int wmain(int argc, wchar_t** argv)
 {
     _set_error_mode(_OUT_TO_STDERR);
-    assert(argc == 4); // plugin path, static and animated 160x80 WebP fixtures
+    assert(argc == 5); // plugin path, static and animated WebP fixtures, isolated INI
     auto dll = LoadLibraryW(argv[1]);
     assert(dll);
     auto load = reinterpret_cast<decltype(&ListLoadW)>(GetProcAddress(dll, "ListLoadW"));
@@ -44,7 +45,26 @@ int wmain(int argc, wchar_t** argv)
     auto parent = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 640, 480,
         nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
     assert(parent);
+    auto ini = argv[4];
+    auto check_engine = [&](PCWSTR expected) {
+        WCHAR value[32];
+        GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"missing", value, _countof(value), ini);
+        assert(wcscmp(value, expected) == 0);
+    };
+    auto no_ini = load(parent, argv[2], lcp_fittowindow);
+    assert(no_ini && GetFileAttributesW(ini) == INVALID_FILE_ATTRIBUTES);
+    close(no_ini);
+    assert(WritePrivateProfileStringW(L"Display", L"StartupZoom", L"83", ini));
+    assert(SetFileAttributesW(ini, FILE_ATTRIBUTE_READONLY));
+    auto read_only = load(parent, argv[2], lcp_fittowindow);
+    assert(read_only);
+    check_engine(L"missing");
+    close(read_only);
+    assert(SetFileAttributesW(ini, FILE_ATTRIBUTE_NORMAL));
     auto viewer = load(parent, argv[2], lcp_fittowindow);
+    check_engine(L"auto");
+    assert(GetPrivateProfileIntW(L"Display", L"StartupZoom", 0, ini) == 83);
+    puts("Missing, read-only and existing INI migration passed");
     assert(viewer);
     EnumThreadWindows(GetCurrentThreadId(), find_tooltip, reinterpret_cast<LPARAM>(viewer));
     auto tip = static_cast<HWND>(RemovePropW(viewer, L"test_tooltip"));
@@ -115,7 +135,7 @@ int wmain(int argc, wchar_t** argv)
     assert(IsRectEmpty(&playback));
     puts("Animated WebP sizing, pause and resume passed");
     assert(next(parent, viewer, koi, lcp_fittowindow) == LISTPLUGIN_OK);
-    // The playback button appears only once WebView2 reports successful startup.
+    // The playback button appears once either animation backend is ready.
     auto deadline = GetTickCount64() + 20000;
     do
     {
@@ -136,6 +156,40 @@ int wmain(int argc, wchar_t** argv)
     assert(next(parent, viewer, argv[2], 0) == LISTPLUGIN_OK);
     playback = tool(8);
     assert(IsRectEmpty(&playback));
+    auto engine = [&](PCWSTR name) {
+        assert(WritePrivateProfileStringW(L"Display", L"AnimationEngine", name, ini));
+        assert(next(parent, viewer, koi, lcp_fittowindow) == LISTPLUGIN_OK);
+        check_engine(name);
+        playback = tool(8);
+    };
+    engine(L"Native");
+    assert(!IsRectEmpty(&playback) && KillTimer(viewer, 3));
+    // Make WebView2 startup fail in this test process even on machines with the runtime.
+    assert(SetEnvironmentVariableW(L"LOCALAPPDATA", L""));
+    engine(L"WebView2");
+    assert(IsRectEmpty(&playback) && !KillTimer(viewer, 3));
+    engine(L"invalid");
+    assert(!IsRectEmpty(&playback) && KillTimer(viewer, 3));
+    engine(L"auto");
+    assert(!IsRectEmpty(&playback));
+    puts("AnimationEngine overrides and invalid-value default passed");
+    for (auto file : {koi, L"samples\\svgShadow animated.svg", L"samples\\bouncing-circles.svgz"})
+    {
+        assert(next(parent, viewer, file, lcp_fittowindow) == LISTPLUGIN_OK);
+        playback = tool(8);
+        assert(!IsRectEmpty(&playback));
+        click_playback();
+        assert(!KillTimer(viewer, 3));
+        click_playback();
+        assert(KillTimer(viewer, 3));
+        SendMessage(viewer, WM_TIMER, 3, 0);
+        zoom();
+    }
+    assert(next(parent, viewer, L"samples\\css-animation.svg", 0) == LISTPLUGIN_OK);
+    playback = tool(8);
+    assert(IsRectEmpty(&playback));
+    assert(!KillTimer(viewer, 3));
+    puts("Native SVG playback, pause, resume and static fallback passed");
     close(viewer);
     DestroyWindow(parent);
     assert(!IsWindow(tip));

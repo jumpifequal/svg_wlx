@@ -182,11 +182,12 @@ static bool save_bitmap(const lunasvg::Bitmap& bitmap, PCWSTR destination, bool 
     });
 }
 
-bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp)
+bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp, lunasvg::Document* frame)
 {
     if (webp)
         return save_bitmap(webp->render(width, height, jpeg), destination, jpeg);
-    auto doc = load_svg(source);
+    auto loaded = frame ? nullptr : load_svg(source);
+    auto doc = frame ? frame : loaded.get();
     return doc && save_bitmap(doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u), destination, jpeg);
 }
 
@@ -251,11 +252,12 @@ static bool copy_bitmap(HWND owner, lunasvg::Bitmap bitmap)
     return copied;
 }
 
-bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const WebpImage* webp)
+bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const WebpImage* webp, lunasvg::Document* frame)
 {
     if (webp)
         return copy_bitmap(owner, webp->render(width, height));
-    auto doc = load_svg(source);
+    auto loaded = frame ? nullptr : load_svg(source);
+    auto doc = frame ? frame : loaded.get();
     return doc && copy_bitmap(owner, doc->renderToBitmap(width, height));
 }
 
@@ -301,10 +303,11 @@ HBITMAP bitmap_from_image(
     bool checkerboard,
     BitmapScale scaling,
     bool dark_checkerboard,
-    const WebpImage* webp
+    const WebpImage* webp, lunasvg::Document* frame
     )
 {
-    auto doc = webp || WebpImage::matches(fname) ? nullptr : load_svg(fname);
+    auto loaded = frame || webp || WebpImage::matches(fname) ? nullptr : load_svg(fname);
+    auto doc = frame ? frame : loaded.get();
     if (!doc && !webp)
     {
         return nullptr;

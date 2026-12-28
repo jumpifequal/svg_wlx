@@ -1,6 +1,7 @@
 #pragma once
 
 class WebpImage;
+namespace lunasvg { class Document; }
 
 ////////////////////////////////////////////////////////////////////////////////
 
@@ -16,11 +17,11 @@ HBITMAP bitmap_from_image(
     bool checkerboard = false,
     BitmapScale scaling = BitmapScale::Fit,
     bool dark_checkerboard = false,
-    const WebpImage* webp = nullptr
+    const WebpImage* webp = nullptr, lunasvg::Document* frame = nullptr
     );
 
-bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp);
-bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const WebpImage* webp);
+bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp, lunasvg::Document* frame = nullptr);
+bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const WebpImage* webp, lunasvg::Document* frame = nullptr);
 bool copy_animation_frame(HWND owner, const BYTE* png, size_t size);
 bool save_animation_frame(PCWSTR destination, const BYTE* png, size_t size, bool jpeg);
 

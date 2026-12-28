@@ -1,5 +1,16 @@
 # Changelog
 
+New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/) and [Semantic Versioning 2.0.0](https://semver.org/spec/v2.0.0.html). Earlier entries retain their original format.
+
+## [Unreleased]
+
+## [2.7.0] - 2026-12-28
+
+### Added
+
+* Play a [subset of SMIL and CSS animations](README.md#svg-playback-without-webview2) in SVG and SVGZ files when WebView2 is unavailable. Pause playback to copy or save the current frame.
+* Set `AnimationEngine` under `[Display]` in `svg_wlx.ini` to `auto` (default), `native` or `webview2`. Lister adds the missing key to existing writable INI files. Reopen the image to apply edits.
+
 ## v2.6 - Lister image sizing and toolbar improvements
 
 * SVG, SVGZ and WebP files now follow Lister's **Fit image to window** and **Fit only larger images to window** settings by default. With both options off, images open at their original size.
@@ -83,3 +94,6 @@
 * Changed: replaced NanoSVG with LunaSVG as the rendering backend, adding support for text, `<use>`/`<symbol>`, `<clipPath>`, `<mask>`, `<pattern>`, and CSS styling (see `DIST_README.md` for details).
 * Fixed: the rendered image blurring on Lister pane resize or DPI change; it now re-rasterizes at the new size instead of stretching the old bitmap.
 * Fixed: several issues found in an internal security review (a buffer bound in `ListGetDetectString`, a file-read size mismatch, unbounded render dimensions on extreme zoom, and a leak on two rare window-creation failure paths).
+
+[Unreleased]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_270...HEAD
+[2.7.0]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_260...svg_wlx_270

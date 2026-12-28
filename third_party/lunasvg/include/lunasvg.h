@@ -660,6 +660,17 @@ private:
 
 using ElementList = std::vector<Element>;
 
+// Optional WLX parse output. Targets are borrowed from the returned document.
+struct AnimationSource {
+    struct Tag {
+        Element target;
+        std::string name;
+        std::vector<std::pair<std::string, std::string>> attributes;
+    };
+    std::vector<Tag> tags;
+    std::string css;
+};
+
 class SVGRootElement;
 
 class LUNASVG_API Document {
@@ -691,7 +702,7 @@ public:
      * @param length The length of the string in bytes.
      * @return A pointer to the loaded `Document`, or `nullptr` on failure.
      */
-    static std::unique_ptr<Document> loadFromData(const char* data, size_t length);
+    static std::unique_ptr<Document> loadFromData(const char* data, size_t length, AnimationSource* animations = nullptr);
 
     /**
      * @brief Applies a CSS stylesheet to the document.
@@ -780,7 +791,7 @@ private:
     Document(const Document&) = delete;
     Document& operator=(const Document&) = delete;
     SVGRootElement* rootElement(bool layoutIfNeeded = false) const;
-    bool parse(const char* data, size_t length);
+    bool parse(const char* data, size_t length, AnimationSource* animations);
     std::unique_ptr<SVGRootElement> m_rootElement;
     friend class SVGURIReference;
     friend class SVGNode;

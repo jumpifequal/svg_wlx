@@ -1,4 +1,4 @@
-svg_wlx 2.6 - SVG and WebP Viewer for Total Commander
+svg_wlx 2.7 - SVG and WebP Viewer for Total Commander
 ================================================
 
 svg_wlx is a lister (WLX) plugin for [Total Commander](https://www.ghisler.com/index.htm)
@@ -10,14 +10,14 @@ This build is a **fork of the original svg_wlx plugin by Rocco Matano**
 replaced to add much broader SVG compatibility. See "What's changed in
 this fork" below for details.
 
-What's new in 2.6
+What's new in 2.7
 -----------------
 
-- SVG, SVGZ and WebP files now follow Lister's image sizing by default.
-  **Fit only larger images to window** keeps small images at their original size.
-  To keep using your custom zoom, clear **Use Lister image sizing on open** in Settings.
-- Hover over a toolbar button to see its action and any keyboard shortcut.
-- The pointer stays an arrow over toolbar buttons even when you zoom in far enough to pan.
+- When WebView2 is unavailable, the [native player](#svg-playback-without-webview2)
+  can play a subset of SMIL and CSS animations in SVG and SVGZ files.
+- Set `AnimationEngine` in `svg_wlx.ini` to choose automatic playback, native
+  playback only or WebView2 only. The existing playback and export controls
+  work with either engine.
 
 Contents of this package
 -------------------------
@@ -53,6 +53,7 @@ sample, so upgrades preserve your existing `svg_wlx.ini`.
 
 | Key                          | Default   | Meaning                                                              |
 |-------------------------------|-----------|------------------------------------------------------------------------|
+| `AnimationEngine` | `auto` | [Select the SVG animation engine](#choosing-the-svg-animation-engine) in the INI file. |
 | `colorTheme` | `0` | `0` follows the Windows app theme, `1` always uses light, `2` always uses dark, and `3` follows Total Commander. |
 | `Checkerboard` | `1` | `1` shows a checkerboard behind transparent pixels. `0` uses the selected theme's solid background. |
 | `FollowLister` | `1` | Use Lister image sizing on open. Set to 0 to use StartupZoom instead. |
@@ -70,7 +71,7 @@ The selected theme now provides the transparency background.
 Installation
 ------------
 
-**Automatic installation:** open `svg_wlx-2.6.zip` inside Total Commander and
+**Automatic installation:** open `svg_wlx-2.7.zip` inside Total Commander and
 confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
@@ -82,9 +83,9 @@ Select an SVG, SVGZ or WebP file and use **F3** for Lister or **Ctrl+Q** for Qui
 *Configuration -> Options -> Plugins -> Lister (WLX)* and add the plugin,
 pointing at the appropriate binary for your Total Commander bitness.
 
-Static viewing uses standard Windows DLLs. SVG animation playback requires the
-optional [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
-If SVG playback is unavailable, the viewer displays a static preview.
+Static viewing uses standard Windows DLLs. For the widest SVG animation support,
+install the optional [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/).
+The built-in player handles a subset automatically when WebView2 is unavailable.
 
 
 ## WebP playback
@@ -142,12 +143,85 @@ transparent clipboard images can preserve its alpha channel.
 Animated SVGs
 -------------
 
-The viewer plays SMIL and CSS animations when WebView2 is available. Use
+The viewer prefers WebView2 for SMIL and CSS animations. Use
 the **Pause/Play** toolbar button, the right-click menu, or **Space** with
 the viewer focused. While paused, **Copy** and **Save** capture the full
 current frame. File-list thumbnails remain static. The animation player
 allows declarative animation and embedded assets, with scripts and external
 resources blocked.
+
+### Choosing the SVG animation engine
+
+Open a file in Lister (**F3**) or Quick View (**Ctrl+Q**). If an existing
+writable `svg_wlx.ini` lacks the key, the viewer adds `AnimationEngine=auto`
+under `[Display]`. Existing values are preserved. A missing INI is left
+absent and a read-only INI is left unchanged. Thumbnails never update the INI.
+
+To force native playback, edit `svg_wlx.ini` next to the plugin. If needed,
+copy `svg_wlx_sample.ini` to `svg_wlx.ini` first. Change the key in the
+existing section instead of adding a second section.
+
+```ini
+[Display]
+AnimationEngine=native
+```
+
+| Value | Playback |
+| --- | --- |
+| `auto` (default) | Try WebView2 first. If unavailable, try the native player. |
+| `native` | Always use the built-in player, even if WebView2 is installed. |
+| `webview2` | Use WebView2 only. Show a static preview if it cannot start. |
+
+This INI-only setting is read when you open or switch to an animated SVG or
+SVGZ. Reopen the current file to apply a change. Values are case-insensitive.
+Missing or invalid values select `auto`. WebP and thumbnails are unaffected.
+
+### SVG playback without WebView2
+
+In `auto` mode, the viewer tries its built-in LunaSVG/PlutoVG player if
+WebView2 is missing, disabled at build time or fails to start. Native playback
+requires no separate runtime.
+
+| Supported natively | Limits |
+| --- | --- |
+| SMIL `animate` | Numeric `values` or `from`/`to` for `x`, `y`, `cx`, `cy`, `r`, `opacity`, `fill-opacity`, and `d` paths with matching normalized segments. Equal time intervals with linear or `keySplines` interpolation. |
+| SMIL transforms and motion | `animateTransform` with scale, translate or rotate. Paced `animateMotion` on a single inline path, optionally with `rotate="auto"`. The trajectory is approximated by line segments. |
+| SMIL timing | Parent element targets, numeric `begin` offsets, `dur` in seconds or milliseconds and `repeatCount="indefinite"`. A simple `set` can hide a group with `display="none"` alongside these animations. |
+| CSS | A single class selector with `animation: name duration [linear] infinite`. Explicit start and end keyframes, `translateX` or `translateY` in pixels, linear or cubic Bézier timing per segment. |
+
+Finite repeats, event timing, color animation, `mpath`, complex CSS selectors,
+alternate directions and general animation composition are outside this subset.
+Unsupported tracks can leave a static preview with an **Animation unavailable**
+notice. Mixed documents may render only partially. LunaSVG skips SVG filters,
+so blurred shadows can look different. Native playback targets about 30 fps
+and redraws on the CPU. High zoom and complex files can reduce the frame rate.
+The player accepts up to 32 MiB of SVG markup and limits track and path complexity.
+Thumbnails stay static. Pause playback to copy or save the current frame.
+
+**Windows XP:** The native player has no WebView2 dependency. A previous
+plugin build was reported working on real XP hardware. Playback with this
+new fallback has not been verified on XP. Compatibility depends on the
+particular plugin binary and Windows environment.
+
+### Checking playback and troubleshooting
+
+With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_270/samples)
+in Lister. Use **Space** to pause and resume. While paused, **Ctrl+C** copies
+the full frame and **Save** exports PNG or JPEG.
+
+| Sample | Expected native playback |
+| --- | --- |
+| `Koi_carp_2.svg` | Two fish swim along curved paths, turn and change shape. The browser compatibility panel disappears. |
+| `svgShadow animated.svg` | The colored layers of the letters move vertically with staggered CSS timing. |
+| `bouncing-circles.svgz` | Three circles bounce with different start times. |
+| `css-animation.svg` | Static preview. The alternating CSS direction requires WebView2. |
+
+**Animation unavailable - showing a static preview** means the selected
+engine could not play the file. Check the INI next to the loaded plugin,
+switch to `auto` and reopen the file. For unsupported native effects, try
+`webview2` with the runtime installed. If the Koi drawing mentions Internet
+Explorer, that text belongs to the SVG itself. The plugin does not use
+Internet Explorer.
 
 Save an image
 -------------
@@ -192,9 +266,8 @@ zlib. It accepts up to 64 MiB of compressed data and 32 MiB after decompression.
 Static viewing, thumbnail rendering, copying, saving, and animation detection
 use the decoded SVG markup.
 
-**Animation playback** uses the optional WebView2 Runtime
-for SMIL and CSS playback. LunaSVG provides the static preview when playback
-is unavailable. File-list thumbnails use LunaSVG in either case.
+**Animation playback** tries WebView2 first, then the native player described
+above. File-list thumbnails always use LunaSVG.
 
 **Fixed: a UTF-8 BOM at the start of an SVG file broke rendering
 entirely.** Some SVG exporters emit one; LunaSVG's parser expects the

@@ -156,16 +156,13 @@
     </ResourceCompile>
   </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(EnableWebView2)'=='true'">
-    <ClCompile>
-      <PreprocessorDefinitions>SVG_WLX_WEBVIEW2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
-      <AdditionalIncludeDirectories>$(WebView2SdkDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
-    </ClCompile>
     <Link>
       <AdditionalDependencies>$(WebView2SdkDir)\build\native\$(WebView2Architecture)\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClInclude Include="src\animation_view.h" />
+    <ClInclude Include="src\native_animation.h" />
     <ClInclude Include="src\bmp_from_svg.h" />
     <ClInclude Include="src\webp_image.h" />
     <ClInclude Include="src\listplug.h" />
@@ -174,7 +171,11 @@
     <ClInclude Include="src\svg_source.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="src\animation_view.cpp" />
+    <ClCompile Include="src\animation_view.cpp">
+      <PreprocessorDefinitions Condition="'$(EnableWebView2)'=='true'">SVG_WLX_WEBVIEW2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories Condition="'$(EnableWebView2)'=='true'">$(WebView2SdkDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <ClCompile Include="src\native_animation.cpp" />
     <ClCompile Include="src\bmp_from_svg.cpp" />
     <ClCompile Include="src\webp_image.cpp">
       <AdditionalIncludeDirectories>$(ProjectDir)third_party\libwebp;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>

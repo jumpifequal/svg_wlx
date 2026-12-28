@@ -2,6 +2,8 @@
 import os
 from pathlib import Path
 import subprocess
+import shutil
+import tempfile
 
 from PIL import Image
 
@@ -31,7 +33,12 @@ def main():
             f'call "{vcvars}" {arch} >nul && cl /nologo /EHsc /std:c++17 /DUNICODE /D_UNICODE '
             f'../../test_host/test_lister.cpp user32.lib gdi32.lib /Fo:test{arch}.obj /Fe:{exe}',
             cwd=work, env=env, shell=True, check=True)
-        subprocess.run([work / exe, root / dll, fixture, animated], cwd=root, env=env, check=True)
+        # Test INI overrides beside an isolated plugin copy, never the user's settings.
+        with tempfile.TemporaryDirectory(dir=profile) as folder:
+            plugin = Path(folder) / Path(dll).name
+            shutil.copyfile(root / dll, plugin)
+            subprocess.run([work / exe, plugin, fixture, animated, plugin.with_suffix(".ini")],
+                           cwd=root, env=env, check=True)
 
 
 if __name__ == "__main__":

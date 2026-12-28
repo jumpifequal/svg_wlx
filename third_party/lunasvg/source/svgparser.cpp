@@ -708,7 +708,7 @@ inline bool readIdentifier(std::string_view& input, std::string& output)
     return true;
 }
 
-bool Document::parse(const char* data, size_t length)
+bool Document::parse(const char* data, size_t length, AnimationSource* animations)
 {
     std::string buffer;
     std::string styleSheet;
@@ -825,12 +825,20 @@ bool Document::parse(const char* data, size_t length)
 
         if(!readIdentifier(input, buffer))
             return false;
+        AnimationSource::Tag* animation = nullptr;
         SVGElement* element = nullptr;
         if(ignoring > 0) {
             ++ignoring;
         } else {
             auto id = elementid(buffer);
             if(id == ElementID::Unknown) {
+                if(animations && currentElement && (buffer == "animate" || buffer == "set"
+                    || buffer == "animateMotion" || buffer == "animateTransform" || buffer == "animateColor")) {
+                    if(animations->tags.size() >= 512)
+                        return false;
+                    animations->tags.push_back({Element(currentElement), buffer, {}});
+                    animation = &animations->tags.back();
+                }
                 ignoring = 1;
             } else {
                 if(m_rootElement && currentElement == nullptr)
@@ -861,6 +869,12 @@ bool Document::parse(const char* data, size_t length)
             auto n = input.find(quote);
             if(n == std::string_view::npos)
                 return false;
+            if(animation) {
+                if(animation->attributes.size() >= 32)
+                    return false;
+                animation->attributes.emplace_back(buffer, std::string());
+                decodeText(input.substr(0, n), animation->attributes.back().second);
+            }
             auto id = PropertyID::Unknown;
             if(element != nullptr)
                 id = propertyid(buffer);
@@ -872,7 +886,10 @@ bool Document::parse(const char* data, size_t length)
                 } else {
                     if(id == PropertyID::Id)
                         m_rootElement->addElementById(buffer, element);
-                    element->setAttribute(0x1, id, buffer);
+                    // The native animation player accepts embedded image data only.
+                    if(!animations || element->id() != ElementID::Image || id != PropertyID::Href
+                        || buffer.compare(0, 5, "data:") == 0)
+                        element->setAttribute(0x1, id, buffer);
                 }
             }
 
@@ -900,6 +917,8 @@ bool Document::parse(const char* data, size_t length)
     if(m_rootElement == nullptr || ignoring > 0 || !input.empty())
         return false;
     applyStyleSheet(styleSheet);
+    if(animations)
+        animations->css = std::move(styleSheet);
     m_rootElement->build();
     return true;
 }

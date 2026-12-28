@@ -2,7 +2,7 @@
 
 This project statically links the following third-party libraries.
 
-## Microsoft Edge WebView2 Loader (animation-enabled builds)
+## Microsoft Edge WebView2 Loader (WebView2-enabled builds)
 
 Copyright (C) Microsoft Corporation. All rights reserved.
 

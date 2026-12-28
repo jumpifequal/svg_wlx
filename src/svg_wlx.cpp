@@ -1,5 +1,6 @@
 #include "pch.h"
 #include "animation_view.h"
+#include "native_animation.h"
 #include "webp_image.h"
 #include "bmp_from_svg.h"
 #include "resource.h"
@@ -48,6 +49,50 @@ static bool settings_path(WCHAR (&path)[MAX_PATH])
     }
     auto* dot = wcsrchr(path, L'.');
     return dot && wcscpy_s(dot, MAX_PATH - static_cast<size_t>(dot - path), L".ini") == 0;
+}
+
+enum class AnimationEngine { Auto, Native, WebView2 };
+
+static std::mutex& settings_mutex()
+{
+    static std::mutex mutex;
+    return mutex;
+}
+
+// Add the default only to existing, writable INIs. Never replace user values
+// (including empty or unknown ones), and never write during thumbnail rendering.
+static void ensure_animation_setting(PCWSTR path)
+{
+    DWORD attributes = GetFileAttributesW(path);
+    if (attributes == INVALID_FILE_ATTRIBUTES ||
+        (attributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_READONLY)))
+        return;
+
+    WCHAR value[24];
+    GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"?", value, _countof(value), path);
+    if (wcscmp(value, L"?") == 0)
+    {
+        // Distinguish an explicit "?" from a missing key.
+        GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"!", value, _countof(value), path);
+        if (wcscmp(value, L"!") == 0)
+            WritePrivateProfileStringW(L"Display", L"AnimationEngine", L"auto", path);
+    }
+}
+
+// Read once per file. Keep the choice stable through asynchronous startup.
+static AnimationEngine animation_engine()
+{
+    WCHAR path[MAX_PATH] = {};
+    WCHAR value[24] = {};
+    if (settings_path(path))
+    {
+        std::lock_guard<std::mutex> lock(settings_mutex());
+        ensure_animation_setting(path);
+        GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"auto", value, _countof(value), path);
+        if (!_wcsicmp(value, L"native")) return AnimationEngine::Native;
+        if (!_wcsicmp(value, L"webview2")) return AnimationEngine::WebView2;
+    }
+    return AnimationEngine::Auto;
 }
 
 enum class ColorTheme : UINT { Windows, Light, Dark, TotalCommander };
@@ -116,8 +161,7 @@ static std::atomic<DisplaySettings>& display_settings()
 
 static bool save_display_settings(DisplaySettings settings)
 {
-    static std::mutex write_mutex;
-    std::lock_guard<std::mutex> lock(write_mutex);
+    std::lock_guard<std::mutex> lock(settings_mutex());
 
     WCHAR path[MAX_PATH] = {};
     if (!settings_path(path))
@@ -155,6 +199,7 @@ static bool save_display_settings(DisplaySettings settings)
             return false;
         }
     }
+    ensure_animation_setting(path);
     display_settings().store(settings);
     return true;
 }
@@ -237,6 +282,8 @@ static HCURSOR open_hand_cursor()
 static const float ZOOM_MIN  = ZOOM_MIN_PERCENT / 100.0f;
 static const float ZOOM_MAX  = ZOOM_MAX_PERCENT / 100.0f;
 static const float ZOOM_STEP = 1.1f;  // multiplier per wheel notch / +- press
+static constexpr UINT_PTR SVG_TIMER = 3;
+static constexpr UINT SVG_INTERVAL_MS = 33;
 static constexpr UINT_PTR WEBP_TIMER = 2;
 static const UINT_PTR COLOR_THEME_TIMER = 1;
 
@@ -307,6 +354,9 @@ struct SvgCtxt
                             // the zoom anchor for +/- keyboard zooming
     bool    is_animated;
     bool    keyboard_shortcuts;
+    AnimationEngine engine = AnimationEngine::Auto;
+    DWORD last_frame = 0;
+    std::shared_ptr<NativeAnimation> native;
     std::shared_ptr<AnimationView> animation;
     std::shared_ptr<WebpImage> webp;
     BitmapScale scaling;
@@ -327,6 +377,8 @@ static AnimationStatus animation_status(const SvgCtxt* ctxt)
 {
     if (ctxt->webp && ctxt->webp->animated)
         return ctxt->webp->paused ? AnimationStatus::Paused : AnimationStatus::Playing;
+    if (ctxt->native)
+        return ctxt->native->paused() ? AnimationStatus::Paused : AnimationStatus::Playing;
     return ctxt->animation ? ctxt->animation->status() : AnimationStatus::Unavailable;
 }
 
@@ -433,6 +485,16 @@ static void toggle_playback(SvgCtxt* ctxt, HWND hwnd)
             SetTimer(hwnd, WEBP_TIMER, image.delay, nullptr);
         InvalidateRect(hwnd, nullptr, false);
     }
+    else if (ctxt->native)
+    {
+        ctxt->native->toggle();
+        ctxt->last_frame = GetTickCount();
+        if (ctxt->native->paused())
+            KillTimer(hwnd, SVG_TIMER);
+        else if (!SetTimer(hwnd, SVG_TIMER, SVG_INTERVAL_MS, nullptr))
+            ctxt->native->toggle();
+        InvalidateRect(hwnd, nullptr, false);
+    }
     else if (ctxt->animation)
         ctxt->animation->toggle();
 }
@@ -440,6 +502,7 @@ static void toggle_playback(SvgCtxt* ctxt, HWND hwnd)
 static bool can_export(const SvgCtxt* ctxt)
 {
     return ctxt && ctxt->bitmap && (!ctxt->is_animated || (ctxt->webp && ctxt->webp->paused)
+        || (ctxt->native && ctxt->native->paused())
         || (ctxt->animation && ctxt->animation->can_capture()));
 }
 
@@ -486,11 +549,23 @@ static void layout_animation(SvgCtxt* ctxt, HWND hwnd)
         viewer_colors(ctxt->dark).background, ctxt->checkerboard, ctxt->dark);
 }
 
+static void start_native(SvgCtxt* ctxt, HWND hwnd)
+{
+    ctxt->animation.reset();
+    ctxt->native = NativeAnimation::open(ctxt->fname);
+    ctxt->last_frame = GetTickCount();
+    if (ctxt->native && !SetTimer(hwnd, SVG_TIMER, SVG_INTERVAL_MS, nullptr))
+        ctxt->native.reset();
+}
+
 static void open_animation(SvgCtxt* ctxt, HWND hwnd)
 {
+    KillTimer(hwnd, SVG_TIMER);
+    ctxt->native.reset();
     KillTimer(hwnd, WEBP_TIMER);
     ctxt->animation.reset();
     ctxt->webp.reset();
+    ctxt->engine = animation_engine();
     if (WebpImage::matches(ctxt->fname))
     {
         ctxt->webp = WebpImage::open(ctxt->fname);
@@ -501,7 +576,12 @@ static void open_animation(SvgCtxt* ctxt, HWND hwnd)
     }
     ctxt->is_animated = svg_file_has_animation(ctxt->fname);
     if (ctxt->is_animated)
-        ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname);
+    {
+        if (ctxt->engine != AnimationEngine::Native)
+            ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname);
+        if (!ctxt->animation && ctxt->engine != AnimationEngine::WebView2)
+            start_native(ctxt, hwnd);
+    }
 }
 
 // Re-rasterizes at (client size * zoom) unless that exact size was already
@@ -534,6 +614,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
     if (ctxt->bitmap)
     {
         DeleteObject(ctxt->bitmap);
+        ctxt->bitmap = nullptr;
     }
     ctxt->bitmap = bitmap_from_image(
         ctxt->fname,
@@ -545,7 +626,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
         ctxt->checkerboard,
         ctxt->scaling,
         ctxt->dark,
-        ctxt->webp.get()
+        ctxt->webp.get(), ctxt->native ? ctxt->native->document() : nullptr
         );
     ctxt->client_cx = cx;
     ctxt->client_cy = cy;
@@ -623,7 +704,8 @@ static bool copy_image(SvgCtxt* ctxt, HWND hwnd)
         });
         return true;
     }
-    if (copy_image_file(hwnd, ctxt->fname, ctxt->width, ctxt->height, ctxt->webp.get()))
+    if (copy_image_file(hwnd, ctxt->fname, ctxt->width, ctxt->height, ctxt->webp.get(),
+        ctxt->native ? ctxt->native->document() : nullptr))
     {
         return true;
     }
@@ -637,7 +719,8 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
     if (!can_export(ctxt))
         return;
     const auto webp = ctxt->webp;
-    const bool animated = ctxt->is_animated && !webp;
+    const auto native = ctxt->native;
+    const bool animated = ctxt->is_animated && !webp && !native;
     const std::weak_ptr<AnimationView> animation = ctxt->animation;
     auto owner = GetAncestor(hwnd, GA_ROOT);
     auto width = ctxt->width;
@@ -712,7 +795,7 @@ static void save_image(const SvgCtxt* ctxt, HWND hwnd)
         });
         return;
     }
-    if (!save_image_file(source, path, width, height, jpeg, webp.get()))
+    if (!save_image_file(source, path, width, height, jpeg, webp.get(), native ? native->document() : nullptr))
     {
         MessageBoxW(owner, L"Could not save the image to the selected file.", dialog.lpstrTitle, MB_OK | MB_ICONERROR);
     }
@@ -1201,7 +1284,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         SetDCBrushColor(hdc, colors.background);
         FillRect(hdc, &rc, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
         const bool showing_animation = ctxt && animation_visible(ctxt);
-        if (ctxt && ctxt->bitmap && (!showing_animation || ctxt->webp))
+        if (ctxt && ctxt->bitmap && (!showing_animation || ctxt->webp || ctxt->native))
         {
             HDC memDC = CreateCompatibleDC(hdc);
             HGDIOBJ oldBmp = SelectObject(memDC, ctxt->bitmap);
@@ -1285,6 +1368,15 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
     case WM_SVG_ANIMATION_CHANGED:
         if (ctxt)
         {
+            // WebView2 can fail asynchronously during environment or controller creation.
+            if (ctxt->animation && ctxt->animation->status() == AnimationStatus::Unavailable)
+            {
+                if (ctxt->engine == AnimationEngine::Auto)
+                    start_native(ctxt, hwnd);
+                else
+                    ctxt->animation.reset();
+                render_for_client(ctxt, hwnd, true);
+            }
             get_image_area(hwnd, ctxt, rc);
             if (ctxt->client_cx != rc.right - rc.left || ctxt->client_cy != rc.bottom - rc.top)
                 render_for_client(ctxt, hwnd);
@@ -1350,6 +1442,29 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
         return 0;
 
     case WM_TIMER:
+        if (ctxt && wp == SVG_TIMER && ctxt->native && !ctxt->native->paused())
+        {
+            // Avoid rasterizing hidden tabs and minimized windows. Elapsed time
+            // still advances when the viewer becomes visible again.
+            if (!IsWindowVisible(hwnd) || IsIconic(GetAncestor(hwnd, GA_ROOT)))
+                return 0;
+            DWORD now = GetTickCount();
+            try
+            {
+                ctxt->native->advance(now - ctxt->last_frame);
+                ctxt->last_frame = now;
+                render_for_client(ctxt, hwnd, true);
+            }
+            catch (const std::bad_alloc&)
+            {
+                KillTimer(hwnd, SVG_TIMER);
+                ctxt->native.reset();
+                render_for_client(ctxt, hwnd, true);
+                update_tooltips(ctxt, hwnd);
+            }
+            InvalidateRect(hwnd, nullptr, false);
+            return 0;
+        }
         if (ctxt && wp == WEBP_TIMER && ctxt->webp && ctxt->webp->animated && !ctxt->webp->paused)
         {
             KillTimer(hwnd, WEBP_TIMER);
@@ -1511,6 +1626,7 @@ static LRESULT CALLBACK wnd_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp)
                 DestroyWindow(ctxt->tooltip);
             update_keyboard_shortcuts(ctxt, false);
             KillTimer(hwnd, WEBP_TIMER);
+            KillTimer(hwnd, SVG_TIMER);
             KillTimer(hwnd, COLOR_THEME_TIMER);
             SetWindowLongPtr(hwnd, GWLP_USERDATA, 0);
             if (ctxt->bitmap)

@@ -2,9 +2,9 @@
 type=wlx
 name=svg_wlx
 title=svg_wlx (SVG and WebP Viewer)
-description=SVG and WebP lister plugin for Total Commander with LunaSVG rendering and optional WebView2 animation playback
+description=SVG and WebP lister plugin for Total Commander with WebView2 and built-in SVG animation fallback
 file=svg_wlx.wlx
 defaultdir=svg_wlx
 defaultextension=svg;svgz;webp
 defaultfilter=EXT="SVG" | EXT="SVGZ" | EXT="WEBP"
-version=2.6
+version=2.7
