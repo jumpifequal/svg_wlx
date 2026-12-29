@@ -13,7 +13,8 @@ public:
     using CaptureCallback = std::function<void(const std::vector<BYTE>&)>;
 
     virtual ~AnimationView() = default;
-    static std::shared_ptr<AnimationView> open(HWND parent, HINSTANCE module, PCWSTR path);
+    static std::shared_ptr<AnimationView> open(HWND parent, HINSTANCE module, PCWSTR path,
+        PCWSTR folder = nullptr);
 
     virtual AnimationStatus status() const = 0;
     virtual bool can_capture() const = 0;

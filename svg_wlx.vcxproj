@@ -50,6 +50,9 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetXP)'=='true'">
+    <PlatformToolset>v141</PlatformToolset>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup>
     <WebView2SdkDir Condition="'$(WebView2SdkDir)'==''">$(MSBuildProjectDirectory)\build\deps\Microsoft.Web.WebView2.1.0.3537.50</WebView2SdkDir>
@@ -77,6 +80,22 @@
     <OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir>
     <IntDir>$(SolutionDir)x64\obj\$(Configuration)\</IntDir>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetXP)'=='true'">
+    <OutDir>$(ProjectDir)build\xp\$(Platform)\$(Configuration)\</OutDir>
+    <IntDir>$(OutDir)obj\</IntDir>
+    <XpUcrtDir>$(ProjectDir)build\xp\c\ucrt\$(WebView2Architecture)</XpUcrtDir>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(TargetXP)'=='true'">
+    <ClCompile>
+      <PreprocessorDefinitions>_WIN32_WINNT=0x0501;WINVER=0x0501;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <Link>
+      <!-- Require the older static CRT explicitly. New SDKs import Vista APIs. -->
+      <AdditionalDependencies>$(XpUcrtDir)\libucrt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+      <MinimumRequiredVersion Condition="'$(Platform)'=='Win32'">5.01</MinimumRequiredVersion>
+      <MinimumRequiredVersion Condition="'$(Platform)'=='x64'">5.02</MinimumRequiredVersion>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|Win32'">
     <ClCompile>
       <WarningLevel>Level3</WarningLevel>
@@ -155,7 +174,11 @@
       <PreprocessorDefinitions>_WIN64;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ResourceCompile>
   </ItemDefinitionGroup>
-  <ItemDefinitionGroup Condition="'$(EnableWebView2)'=='true'">
+  <Target Name="CopyWebViewLoader" AfterTargets="Build" Condition="'$(TargetXP)'=='true' and '$(EnableWebView2)'=='true'">
+    <Copy SourceFiles="$(WebView2SdkDir)\build\native\$(WebView2Architecture)\WebView2Loader.dll"
+          DestinationFolder="$(OutDir)$(WebView2Architecture)" SkipUnchangedFiles="true" />
+  </Target>
+  <ItemDefinitionGroup Condition="'$(EnableWebView2)'=='true' and '$(TargetXP)'!='true'">
     <Link>
       <AdditionalDependencies>$(WebView2SdkDir)\build\native\$(WebView2Architecture)\WebView2LoaderStatic.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
@@ -173,6 +196,7 @@
   <ItemGroup>
     <ClCompile Include="src\animation_view.cpp">
       <PreprocessorDefinitions Condition="'$(EnableWebView2)'=='true'">SVG_WLX_WEBVIEW2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <PreprocessorDefinitions Condition="'$(EnableWebView2)'=='true' and '$(TargetXP)'=='true'">SVG_WLX_DYNAMIC_LOADER;SVG_WLX_WEBVIEW2;%(PreprocessorDefinitions)</PreprocessorDefinitions>
       <AdditionalIncludeDirectories Condition="'$(EnableWebView2)'=='true'">$(WebView2SdkDir)\build\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
     </ClCompile>
     <ClCompile Include="src\native_animation.cpp" />

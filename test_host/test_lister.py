@@ -1,4 +1,5 @@
 """Build matching native Lister hosts and exercise both Release plugins."""
+import argparse
 import os
 from pathlib import Path
 import subprocess
@@ -9,6 +10,10 @@ from PIL import Image
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--xp", action="store_true", help="exercise the TargetXP binaries")
+    parser.add_argument("--webview2", nargs="?", const="", help="require WebView2, optionally from a runtime folder")
+    args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     work = root / "build/lister-tests"
     work.mkdir(parents=True, exist_ok=True)
@@ -23,6 +28,9 @@ def main():
         [vswhere, "-latest", "-find", r"VC\Auxiliary\Build\vcvarsall.bat"], text=True
     ).strip()
     for arch, dll in (("x86", "x32/Release/svg_wlx.wlx"), ("x64", "x64/Release/svg_wlx.wlx64")):
+        if args.xp:
+            platform = "Win32" if arch == "x86" else "x64"
+            dll = f"build/xp/{platform}/Release/{Path(dll).name}"
         print(f"Testing {dll}", flush=True)
         profile = work / arch
         profile.mkdir(exist_ok=True)
@@ -37,8 +45,14 @@ def main():
         with tempfile.TemporaryDirectory(dir=profile) as folder:
             plugin = Path(folder) / Path(dll).name
             shutil.copyfile(root / dll, plugin)
-            subprocess.run([work / exe, plugin, fixture, animated, plugin.with_suffix(".ini")],
-                           cwd=root, env=env, check=True)
+            loader = (root / dll).parent / arch / "WebView2Loader.dll"
+            if args.xp and loader.exists():
+                (plugin.parent / arch).mkdir()
+                shutil.copyfile(loader, plugin.parent / arch / loader.name)
+            cmd = [work / exe, plugin, fixture, animated, plugin.with_suffix(".ini")]
+            if args.webview2 is not None:
+                cmd.append(os.path.relpath(args.webview2, folder) if args.webview2 else "")
+            subprocess.run(cmd, cwd=root, env=env, check=True)
 
 
 if __name__ == "__main__":

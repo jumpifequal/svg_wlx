@@ -1,8 +1,13 @@
 # Third-Party Notices
 
-This project statically links the following third-party libraries.
+This project uses the following third-party components.
 
 ## Microsoft Edge WebView2 Loader (WebView2-enabled builds)
+
+The universal package redistributes Microsoft's unmodified x86 and x64
+`WebView2Loader.dll` binaries from [Microsoft.Web.WebView2 1.0.3537.50](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50).
+It loads them dynamically. Standard WebView2-enabled builds link the SDK
+loader statically. The WebView2 Runtime is distributed separately.
 
 Copyright (C) Microsoft Corporation. All rights reserved.
 

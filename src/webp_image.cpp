@@ -1,4 +1,5 @@
 #include "pch.h"
+#include <algorithm>
 #include "webp_image.h"
 #include "svg_source.h"
 #include "lunasvg.h"

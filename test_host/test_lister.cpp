@@ -22,7 +22,7 @@ static BOOL CALLBACK find_tooltip(HWND window, LPARAM data)
 int wmain(int argc, wchar_t** argv)
 {
     _set_error_mode(_OUT_TO_STDERR);
-    assert(argc == 5); // plugin path, static and animated WebP fixtures, isolated INI
+    assert(argc == 5 || argc == 6); // plugin, WebP fixtures, INI, optional runtime folder
     auto dll = LoadLibraryW(argv[1]);
     assert(dll);
     auto load = reinterpret_cast<decltype(&ListLoadW)>(GetProcAddress(dll, "ListLoadW"));
@@ -134,6 +134,14 @@ int wmain(int argc, wchar_t** argv)
     playback = tool(8);
     assert(IsRectEmpty(&playback));
     puts("Animated WebP sizing, pause and resume passed");
+    if (argc == 6)
+    {
+        assert(WritePrivateProfileStringW(L"Display", L"WebView2Folder", L".\\missing-runtime", ini));
+        assert(next(parent, viewer, koi, lcp_fittowindow) == LISTPLUGIN_OK);
+        assert(KillTimer(viewer, 3)); // auto fell back to native
+        assert(WritePrivateProfileStringW(L"Display", L"WebView2Folder", argv[5], ini));
+        assert(WritePrivateProfileStringW(L"Display", L"AnimationEngine", L"webview2", ini));
+    }
     assert(next(parent, viewer, koi, lcp_fittowindow) == LISTPLUGIN_OK);
     // The playback button appears once either animation backend is ready.
     auto deadline = GetTickCount64() + 20000;
@@ -151,6 +159,11 @@ int wmain(int argc, wchar_t** argv)
         MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     } while (GetTickCount64() < deadline);
     assert(!IsRectEmpty(&playback));
+    if (argc == 6)
+    {
+        assert(!KillTimer(viewer, 3));
+        puts("WebView2 playback and missing runtime folder fallback passed");
+    }
     zoom();
     assert(arrow(playback.left + 14, playback.top + 14));
     assert(next(parent, viewer, argv[2], 0) == LISTPLUGIN_OK);

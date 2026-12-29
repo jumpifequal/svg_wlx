@@ -1,4 +1,4 @@
-svg_wlx 2.7 - SVG and WebP Viewer for Total Commander
+svg_wlx 2.8 - SVG and WebP Viewer for Total Commander
 ================================================
 
 svg_wlx is a lister (WLX) plugin for [Total Commander](https://www.ghisler.com/index.htm)
@@ -10,14 +10,12 @@ This build is a **fork of the original svg_wlx plugin by Rocco Matano**
 replaced to add much broader SVG compatibility. See "What's changed in
 this fork" below for details.
 
-What's new in 2.7
+What's new in 2.8
 -----------------
 
-- When WebView2 is unavailable, the [native player](#svg-playback-without-webview2)
-  can play a subset of SMIL and CSS animations in SVG and SVGZ files.
-- Set `AnimationEngine` in `svg_wlx.ini` to choose automatic playback, native
-  playback only or WebView2 only. The existing playback and export controls
-  work with either engine.
+- One [universal ZIP](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_280/svg_wlx-2.8-universal.zip) includes the 32-bit and 64-bit plugins. The new build removes the startup dependencies that blocked 2.7 on Windows XP. XP support remains experimental.
+- Use [`WebView2Folder`](#installed-or-portable-webview2) to select a portable WebView2 Runtime or leave it empty to detect the installed runtime.
+- Keep the `x86` and `x64` folders beside the plugin. They contain [Microsoft's WebView2 loaders](#what-does-webview2loaderdll-do). In `auto` mode, the native player takes over when WebView2 is unavailable.
 
 Contents of this package
 -------------------------
@@ -31,7 +29,9 @@ Contents of this package
 | `README.md`                   | Installation and usage guide                     |
 | `CHANGELOG.md`                | Release history                                  |
 | `LICENSE`                     | svg_wlx license (MIT)                             |
-| `THIRD_PARTY_NOTICES.md`      | Licenses of statically-linked third-party code    |
+| `THIRD_PARTY_NOTICES.md`      | Third-party licenses and component origins |
+| `x86/`, `x64/` | Microsoft WebView2 SDK loaders |
+| `WebView2-LICENSE.txt`, `WebView2-NOTICE.txt` | Microsoft SDK license and notices |
 
 If a diagram's text is too small to read at the current window size, use
 the built-in zoom (mouse wheel or +/-, drag to pan) instead; see "Zoom and
@@ -71,14 +71,14 @@ The selected theme now provides the transparency background.
 Installation
 ------------
 
-**Automatic installation:** open `svg_wlx-2.7.zip` inside Total Commander and
+**Automatic installation:** open `svg_wlx-2.8-universal.zip` inside Total Commander and
 confirm the plugin install prompt. Total Commander will pick
 `svg_wlx.wlx` or `svg_wlx.wlx64` automatically based on whether you're running the
 32-bit or 64-bit build of Total Commander.
 
 Select an SVG, SVGZ or WebP file and use **F3** for Lister or **Ctrl+Q** for Quick View.
 
-**Manual:** copy `svg_wlx.wlx`/`svg_wlx.wlx64` into a folder (e.g.
+**Manual:** extract the ZIP with its `x86` and `x64` subdirectories into a folder (e.g.
 `%COMMANDER_PATH%\Plugins\wlx\svg_wlx\`), then in Total Commander go to
 *Configuration -> Options -> Plugins -> Lister (WLX)* and add the plugin,
 pointing at the appropriate binary for your Total Commander bitness.
@@ -176,6 +176,59 @@ This INI-only setting is read when you open or switch to an animated SVG or
 SVGZ. Reopen the current file to apply a change. Values are case-insensitive.
 Missing or invalid values select `auto`. WebP and thumbnails are unaffected.
 
+### What does WebView2Loader.dll do?
+
+**Microsoft supplies the loader and the WebView2 Runtime.** The universal
+ZIP includes two unmodified copies of Microsoft's loader from the
+[Microsoft.Web.WebView2 1.0.3537.50 SDK](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.3537.50).
+The loader locates the runtime and starts a WebView2 environment. The
+runtime contains the browser engine that renders animated SVGs. It is
+available separately and is optional.
+
+Keep both subfolders beside the plugin. The loader must match the running
+copy of Total Commander, even when running 32-bit Total Commander on 64-bit Windows.
+
+| Total Commander | Plugin | Microsoft loader |
+| --- | --- | --- |
+| 32-bit | `svg_wlx.wlx` | `x86\WebView2Loader.dll` |
+| 64-bit | `svg_wlx.wlx64` | `x64\WebView2Loader.dll` |
+
+The universal plugin loads the matching DLL on demand for animated SVGs.
+Windows XP skips this step entirely. If a loader is missing, the plugin
+can still open files and use native playback in `auto` mode. To restore
+WebView2 support, extract both loader folders from the universal ZIP.
+Static viewing, thumbnails and WebP playback work without either loader.
+
+**Source and verification.** The Microsoft SDK supplies the compiled DLLs
+without their C++ implementation. The plugin's own integration code is in
+`src/animation_view.cpp` and `src/svg_wlx.cpp` in the source repository.
+The packaging script compares each DLL byte for byte with the SDK copy.
+See `WebView2-LICENSE.txt` and `WebView2-NOTICE.txt` in the ZIP.
+
+### Installed or portable WebView2
+
+**Installed runtime (default).** Leave `WebView2Folder` empty or omit it
+to let the Microsoft loader find the installed Evergreen Runtime.
+
+**Portable runtime.** Unpack a trusted Microsoft WebView2 Fixed Version
+Runtime. Set `WebView2Folder` in the existing `[Display]` section of
+`svg_wlx.ini` to the directory containing `msedgewebview2.exe` and its
+supporting files. The `x86` and `x64` loader folders do not contain the
+runtime. Use an absolute path or a path relative to the plugin directory.
+
+```ini
+[Display]
+AnimationEngine=auto
+WebView2Folder=.\WebView2
+```
+
+This example expects `WebView2\msedgewebview2.exe` under the plugin
+directory. Reopen the SVG to apply changes. If the selected runtime cannot start,
+`auto` tries native playback and `webview2` shows a static preview.
+Set `AnimationEngine=native` to skip WebView2 altogether.
+See [Microsoft's WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
+for details about Evergreen and Fixed Version runtimes.
+
 ### SVG playback without WebView2
 
 In `auto` mode, the viewer tries its built-in LunaSVG/PlutoVG player if
@@ -198,14 +251,14 @@ and redraws on the CPU. High zoom and complex files can reduce the frame rate.
 The player accepts up to 32 MiB of SVG markup and limits track and path complexity.
 Thumbnails stay static. Pause playback to copy or save the current frame.
 
-**Windows XP:** The native player has no WebView2 dependency. A previous
-plugin build was reported working on real XP hardware. Playback with this
-new fallback has not been verified on XP. Compatibility depends on the
-particular plugin binary and Windows environment.
+**Windows XP:** Use `svg_wlx-2.8-universal.zip` for XP SP3 (32-bit),
+XP Professional x64 SP2 and newer Windows versions. On XP the plugin skips
+WebView2. Leave `AnimationEngine=auto` for native playback. XP installation
+has not yet been verified on an XP system.
 
 ### Checking playback and troubleshooting
 
-With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_270/samples)
+With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_280/samples)
 in Lister. Use **Space** to pause and resume. While paused, **Ctrl+C** copies
 the full frame and **Save** exports PNG or JPEG.
 

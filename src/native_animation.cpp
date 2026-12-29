@@ -8,6 +8,9 @@
 #include <charconv>
 #include <cmath>
 #include <map>
+#if defined(_MSC_VER) && _MSC_VER < 1920
+#include <sstream>
+#endif
 #include <string_view>
 
 namespace {
@@ -64,9 +67,18 @@ bool seconds(View s, double& value)
 
 std::string number(double v)
 {
+#if defined(_MSC_VER) && _MSC_VER < 1920
+    // VS 2017 lacks floating-point to_chars with explicit precision.
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream.precision(4);
+    stream << std::fixed << v;
+    return stream.str();
+#else
     char buffer[48];
     auto end = std::to_chars(buffer, buffer + sizeof(buffer), v, std::chars_format::fixed, 4);
     return std::string(buffer, end.ptr);
+#endif
 }
 
 struct Key

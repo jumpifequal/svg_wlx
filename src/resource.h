@@ -9,7 +9,7 @@
 #define IDC_STARTUP_ZOOM    1003
 #define IDC_FOLLOW_LISTER   1004
 
-#define VER_FILEVERSION                 2,7,0,0
-#define VER_FILEVERSION_STR             "2.7\0"
+#define VER_FILEVERSION                 2,8,0,0
+#define VER_FILEVERSION_STR             "2.8\0"
 #define VER_PRODUCTVERSION              VER_FILEVERSION
 #define VER_PRODUCTVERSION_STR          VER_FILEVERSION_STR

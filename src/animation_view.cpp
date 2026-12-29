@@ -1,3 +1,10 @@
+// WRL needs newer SDK declarations in this translation unit only.
+#if defined(SVG_WLX_WEBVIEW2) && defined(_WIN32_WINNT) && _WIN32_WINNT < 0x0601
+#undef _WIN32_WINNT
+#undef WINVER
+#define _WIN32_WINNT 0x0601
+#define WINVER 0x0601
+#endif
 #include "pch.h"
 #include "animation_view.h"
 #include "svg_source.h"
@@ -20,6 +27,29 @@ namespace {
 
 using Microsoft::WRL::Callback;
 using Microsoft::WRL::ComPtr;
+
+#ifdef SVG_WLX_DYNAMIC_LOADER
+// The static SDK loader imports tracing APIs absent on XP. Only load the
+// matching SDK DLL beside the plugin, never from the viewed file's folder.
+HMODULE load_webview_loader(HINSTANCE module)
+{
+    WCHAR path[MAX_PATH];
+    auto length = GetModuleFileNameW(module, path, MAX_PATH);
+    if (!length || length >= MAX_PATH)
+        return nullptr;
+    auto slash = wcsrchr(path, L'\\');
+    if (!slash)
+        return nullptr;
+#ifdef _WIN64
+    constexpr auto suffix = L"x64\\WebView2Loader.dll";
+#else
+    constexpr auto suffix = L"x86\\WebView2Loader.dll";
+#endif
+    if (wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), suffix))
+        return nullptr;
+    return LoadLibraryExW(path, nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
+}
+#endif
 
 constexpr PCWSTR VIEWER_URL = L"https://svg-wlx.invalid/viewer";
 constexpr PCWSTR IMAGE_URL = L"https://svg-wlx.invalid/image.svg";
@@ -116,12 +146,27 @@ public:
             CoUninitialize();
     }
 
-    bool start(HINSTANCE module)
+    bool start(HINSTANCE module, PCWSTR folder)
     {
         if (!com_ || source_.empty())
             return false;
+#ifdef SVG_WLX_DYNAMIC_LOADER
+        // Keep the module alive across asynchronous WebView2 callbacks.
+        static const auto loader = load_webview_loader(module);
+        if (!loader)
+            return false;
+        auto get_version = reinterpret_cast<decltype(&GetAvailableCoreWebView2BrowserVersionString)>(
+            GetProcAddress(loader, "GetAvailableCoreWebView2BrowserVersionString"));
+        auto create_environment = reinterpret_cast<decltype(&CreateCoreWebView2EnvironmentWithOptions)>(
+            GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions"));
+        if (!get_version || !create_environment)
+            return false;
+#else
+        auto get_version = GetAvailableCoreWebView2BrowserVersionString;
+        auto create_environment = CreateCoreWebView2EnvironmentWithOptions;
+#endif
         PWSTR version = nullptr;
-        auto available = GetAvailableCoreWebView2BrowserVersionString(nullptr, &version);
+        auto available = get_version(folder, &version);
         CoTaskMemFree(version);
         if (FAILED(available))
             return false;
@@ -148,7 +193,7 @@ public:
         if (!host_)
             return false;
 
-        return SUCCEEDED(CreateCoreWebView2EnvironmentWithOptions(nullptr, data_dir, nullptr,
+        return SUCCEEDED(create_environment(folder, data_dir, nullptr,
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                 [weak = weak_from_this()](HRESULT result, ICoreWebView2Environment* environment)
                 {
@@ -529,15 +574,20 @@ private:
 
 } // namespace
 
-std::shared_ptr<AnimationView> AnimationView::open(HWND parent, HINSTANCE module, PCWSTR path)
+std::shared_ptr<AnimationView> AnimationView::open(HWND parent, HINSTANCE module, PCWSTR path, PCWSTR folder)
 {
+#ifdef SVG_WLX_DYNAMIC_LOADER
+    // XP does not support secure DLL search flags or WebView2.
+    if (!GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetDefaultDllDirectories"))
+        return nullptr;
+#endif
     auto animation = std::make_shared<WebAnimation>(parent, read_svg_source(path, 32 * 1024 * 1024));
-    return animation->start(module) ? animation : nullptr;
+    return animation->start(module, folder) ? animation : nullptr;
 }
 
 #else
 
-std::shared_ptr<AnimationView> AnimationView::open(HWND, HINSTANCE, PCWSTR)
+std::shared_ptr<AnimationView> AnimationView::open(HWND, HINSTANCE, PCWSTR, PCWSTR)
 {
     return nullptr;
 }

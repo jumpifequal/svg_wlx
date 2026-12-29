@@ -4,6 +4,20 @@ New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.8.0] - 2026-12-29
+
+### Added
+
+* Set [`WebView2Folder`](README.md#installed-or-portable-webview2) under `[Display]` in `svg_wlx.ini` to use an unpacked WebView2 Fixed Version Runtime. Use an absolute path or a path relative to the plugin. Leave it empty to detect the installed runtime.
+
+### Changed
+
+* One universal ZIP contains both Total Commander architectures. Keep the `x86` and `x64` folders beside the plugin. They contain Microsoft's original WebView2 loaders. The browser runtime remains optional and is distributed separately.
+
+### Fixed
+
+* Removed startup dependencies on Windows functions missing from XP that prevented both 2.7 binaries from loading. The plugin skips WebView2 on XP and uses native playback in `auto` mode. XP SP3 (32-bit) and XP Professional x64 SP2 are experimental targets pending testing on XP.
+
 ## [2.7.0] - 2026-12-28
 
 ### Added
@@ -95,5 +109,6 @@ New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 * Fixed: the rendered image blurring on Lister pane resize or DPI change; it now re-rasterizes at the new size instead of stretching the old bitmap.
 * Fixed: several issues found in an internal security review (a buffer bound in `ListGetDetectString`, a file-read size mismatch, unbounded render dimensions on extreme zoom, and a leak on two rare window-creation failure paths).
 
-[Unreleased]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_270...HEAD
+[Unreleased]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_280...HEAD
+[2.8.0]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_270...svg_wlx_280
 [2.7.0]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_260...svg_wlx_270

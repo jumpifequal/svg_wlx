@@ -80,7 +80,7 @@ static void ensure_animation_setting(PCWSTR path)
 }
 
 // Read once per file. Keep the choice stable through asynchronous startup.
-static AnimationEngine animation_engine()
+static AnimationEngine animation_engine(std::wstring& folder)
 {
     WCHAR path[MAX_PATH] = {};
     WCHAR value[24] = {};
@@ -90,6 +90,27 @@ static AnimationEngine animation_engine()
         ensure_animation_setting(path);
         GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"auto", value, _countof(value), path);
         if (!_wcsicmp(value, L"native")) return AnimationEngine::Native;
+        WCHAR configured[MAX_PATH + 1];
+        auto count = GetPrivateProfileStringW(L"Display", L"WebView2Folder", L"",
+            configured, _countof(configured), path);
+        if (count)
+        {
+            std::wstring candidate(configured);
+            for (auto& ch : candidate)
+                if (ch == L'/') ch = L'\\';
+            // Never resolve a runtime relative to Total Commander's current panel.
+            if (candidate.front() != L'\\' && candidate.find(L':') == std::wstring::npos)
+                candidate.insert(0, path, wcsrchr(path, L'\\') + 1 - path);
+            WCHAR absolute[MAX_PATH];
+            if (count < MAX_PATH && candidate.size() < MAX_PATH &&
+                ((candidate.size() >= 3 && candidate[1] == L':' && candidate[2] == L'\\') ||
+                 candidate.compare(0, 2, L"\\\\") == 0))
+            {
+                auto length = GetFullPathNameW(candidate.c_str(), MAX_PATH, absolute, nullptr);
+                if (length && length < MAX_PATH)
+                    folder = absolute;
+            }
+        }
         if (!_wcsicmp(value, L"webview2")) return AnimationEngine::WebView2;
     }
     return AnimationEngine::Auto;
@@ -214,10 +235,16 @@ static bool use_dark_colors(ColorTheme theme, bool tc_dark)
     case ColorTheme::Windows:
         DWORD light = 1;
         DWORD size = sizeof(light);
-        return RegGetValueW(HKEY_CURRENT_USER,
+        HKEY key;
+        if (RegOpenKeyExW(HKEY_CURRENT_USER,
             L"Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize",
-            L"AppsUseLightTheme", RRF_RT_REG_DWORD, nullptr, &light, &size) == ERROR_SUCCESS
-            && light == 0;
+            0, KEY_QUERY_VALUE, &key) != ERROR_SUCCESS)
+            return false;
+        DWORD type = 0;
+        const auto status = RegQueryValueExW(key, L"AppsUseLightTheme", nullptr,
+            &type, reinterpret_cast<BYTE*>(&light), &size);
+        RegCloseKey(key);
+        return status == ERROR_SUCCESS && type == REG_DWORD && size == sizeof(light) && light == 0;
     }
     return false;
 }
@@ -565,7 +592,8 @@ static void open_animation(SvgCtxt* ctxt, HWND hwnd)
     KillTimer(hwnd, WEBP_TIMER);
     ctxt->animation.reset();
     ctxt->webp.reset();
-    ctxt->engine = animation_engine();
+    std::wstring folder;
+    ctxt->engine = animation_engine(folder);
     if (WebpImage::matches(ctxt->fname))
     {
         ctxt->webp = WebpImage::open(ctxt->fname);
@@ -578,7 +606,8 @@ static void open_animation(SvgCtxt* ctxt, HWND hwnd)
     if (ctxt->is_animated)
     {
         if (ctxt->engine != AnimationEngine::Native)
-            ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname);
+            ctxt->animation = AnimationView::open(hwnd, hinst(), ctxt->fname,
+                folder.empty() ? nullptr : folder.c_str());
         if (!ctxt->animation && ctxt->engine != AnimationEngine::WebView2)
             start_native(ctxt, hwnd);
     }
