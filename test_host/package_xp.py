@@ -1,5 +1,6 @@
 """Check known XP loader regressions and package both Release builds."""
 from pathlib import Path
+import argparse
 from zipfile import ZipFile, ZIP_DEFLATED
 
 import pefile
@@ -12,6 +13,11 @@ def checked_plugin(platform, name, machine, minor):
     data = (ROOT / "build/xp" / platform / "Release" / name).read_bytes()
     pe = pefile.PE(data=data)
     header = pe.OPTIONAL_HEADER
+    # XP does not provision static TLS for a DLL loaded with LoadLibrary.
+    # Check the final image, including compiler guards and third-party code.
+    tls = header.DATA_DIRECTORY[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_TLS"]]
+    if tls.VirtualAddress or tls.Size:
+        raise ValueError(f"{name} contains static TLS, unsafe for dynamic loading on XP")
     if pe.FILE_HEADER.Machine != machine or (
         header.MajorSubsystemVersion, header.MinorSubsystemVersion
     ) != (5, minor):
@@ -38,6 +44,9 @@ def checked_plugin(platform, name, machine, minor):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--test-build", action="store_true", help="keep the published ZIP intact")
+    args = parser.parse_args()
     sdk = ROOT / "build/deps/Microsoft.Web.WebView2.1.0.3537.50"
     descriptor = (ROOT / "pluginst.inf").read_text().splitlines()
     version = next(line.split("=")[1] for line in descriptor if line.startswith("version="))
@@ -60,7 +69,8 @@ def main():
             raise ValueError(f"WebView2 support missing for {arch}")
     for name in ("LICENSE.txt", "NOTICE.txt"):
         files["WebView2-" + name] = (sdk / name).read_bytes()
-    path = ROOT / "dist" / f"svg_wlx-{version}-universal.zip"
+    suffix = "-xp-test" if args.test_build else ""
+    path = ROOT / "dist" / f"svg_wlx-{version}-universal{suffix}.zip"
     path.parent.mkdir(exist_ok=True)
     with ZipFile(path, "w", ZIP_DEFLATED) as archive:
         for name, data in files.items():

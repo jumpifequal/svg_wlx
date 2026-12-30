@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "native_animation.h"
 #include "svg_source.h"
+#include "svg_guard.h"
 #include "lunasvg.h"
 #include "plutovg.h"
 
@@ -487,6 +488,7 @@ public:
         if (bytes.empty()) return false;
         View data(reinterpret_cast<const char*>(bytes.data()), bytes.size());
         if (data.substr(0, 3) == "\xEF\xBB\xBF") data.remove_prefix(3);
+        SvgGuard guard;
         lunasvg::AnimationSource source;
         doc = lunasvg::Document::loadFromData(data.data(), data.size(), &source);
         if (!doc) return false;
@@ -527,6 +529,7 @@ public:
     {
         if (stopped) return;
         elapsed += milliseconds / 1000.0;
+        SvgGuard guard;
         for (auto& track : tracks) track.apply(elapsed);
     }
 

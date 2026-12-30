@@ -124,6 +124,37 @@ std::vector<BYTE> decode_screenshot(PCWSTR json)
     return bytes;
 }
 
+// Opt-in, bounded diagnostics. Never record the viewed filename or SVG data.
+struct WebViewReport
+{
+    WCHAR path[MAX_PATH]{};
+
+    void init(HINSTANCE module)
+    {
+        WCHAR ini[MAX_PATH];
+        auto size = GetModuleFileNameW(module, ini, MAX_PATH);
+        if (!size || size >= MAX_PATH)
+            return;
+        auto dot = wcsrchr(ini, L'.');
+        if (!dot || dot - ini + _countof(L".webview2.log") > MAX_PATH)
+            return;
+        wcscpy_s(dot, MAX_PATH - (dot - ini), L".ini");
+        if (GetPrivateProfileIntW(L"Display", L"WebView2Diagnostics", 0, ini) == 1)
+        {
+            wcscpy_s(dot, MAX_PATH - (dot - ini), L".webview2.log");
+            wcscpy_s(path, ini);
+        }
+    }
+
+    void record(PCWSTR stage, HRESULT result = S_OK) const
+    {
+        if (!path[0]) return;
+        WCHAR value[128];
+        swprintf_s(value, L"%s (0x%08lX)", stage, static_cast<unsigned long>(result));
+        WritePrivateProfileStringW(L"WebView2", sizeof(void*) == 8 ? L"x64" : L"x86", value, path);
+    }
+};
+
 class WebAnimation final : public AnimationView, public std::enable_shared_from_this<WebAnimation>
 {
 public:
@@ -131,7 +162,7 @@ public:
         : parent_(parent), source_(std::move(source))
     {
         // Shell extensions may run in a thread whose apartment is already initialized.
-        com_ = SUCCEEDED(CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED));
+        com_ = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
     }
 
     ~WebAnimation() override
@@ -142,25 +173,42 @@ public:
         controller_.Reset();
         if (host_)
             DestroyWindow(host_);
-        if (com_)
+        if (SUCCEEDED(com_))
             CoUninitialize();
     }
 
     bool start(HINSTANCE module, PCWSTR folder)
     {
-        if (!com_ || source_.empty())
+        report_.init(module);
+        if (FAILED(com_) || source_.empty())
+        {
+            report_.record(FAILED(com_) ? L"COM apartment" : L"SVG source", FAILED(com_) ? com_ : E_FAIL);
             return false;
+        }
 #ifdef SVG_WLX_DYNAMIC_LOADER
         // Keep the module alive across asynchronous WebView2 callbacks.
-        static const auto loader = load_webview_loader(module);
+        static PVOID volatile cached_loader = nullptr;
+        auto loader = static_cast<HMODULE>(InterlockedCompareExchangePointer(&cached_loader, nullptr, nullptr));
         if (!loader)
+        {
+            loader = load_webview_loader(module);
+            if (loader && InterlockedCompareExchangePointer(&cached_loader, loader, nullptr))
+                FreeLibrary(loader); // A concurrent viewer already holds the same DLL.
+        }
+        if (!loader)
+        {
+            report_.record(L"LoadLibrary WebView2Loader", HRESULT_FROM_WIN32(GetLastError()));
             return false;
+        }
         auto get_version = reinterpret_cast<decltype(&GetAvailableCoreWebView2BrowserVersionString)>(
             GetProcAddress(loader, "GetAvailableCoreWebView2BrowserVersionString"));
         auto create_environment = reinterpret_cast<decltype(&CreateCoreWebView2EnvironmentWithOptions)>(
             GetProcAddress(loader, "CreateCoreWebView2EnvironmentWithOptions"));
         if (!get_version || !create_environment)
+        {
+            report_.record(L"Loader exports", E_NOINTERFACE);
             return false;
+        }
 #else
         auto get_version = GetAvailableCoreWebView2BrowserVersionString;
         auto create_environment = CreateCoreWebView2EnvironmentWithOptions;
@@ -169,13 +217,18 @@ public:
         auto available = get_version(folder, &version);
         CoTaskMemFree(version);
         if (FAILED(available))
+        {
+            report_.record(L"Runtime discovery", available);
             return false;
+        }
 
+        report_.record(folder ? L"Selected runtime found" : L"Default runtime found");
         WCHAR data_dir[MAX_PATH];
         auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", data_dir, _countof(data_dir));
         if (!length || length >= _countof(data_dir)
             || wcscat_s(data_dir, L"\\svg_wlx\\WebView2") != 0)
         {
+            report_.record(L"LOCALAPPDATA", E_FAIL);
             return false;
         }
 
@@ -184,6 +237,7 @@ public:
         if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
             reinterpret_cast<PCWSTR>(module), &pinned))
         {
+            report_.record(L"Pin module", HRESULT_FROM_WIN32(GetLastError()));
             return false;
         }
 
@@ -191,19 +245,26 @@ public:
         host_ = CreateWindowExW(0, L"STATIC", nullptr, WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS,
             0, 0, 0, 0, parent_, nullptr, module, nullptr);
         if (!host_)
+        {
+            report_.record(L"Host window", HRESULT_FROM_WIN32(GetLastError()));
             return false;
+        }
 
-        return SUCCEEDED(create_environment(folder, data_dir, nullptr,
+        auto started = create_environment(folder, data_dir, nullptr,
             Callback<ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler>(
                 [weak = weak_from_this()](HRESULT result, ICoreWebView2Environment* environment)
                 {
                     if (auto self = weak.lock())
                     {
-                        if (FAILED(result) || !environment || !self->create_controller(environment))
-                            self->unavailable();
+                        if (FAILED(result) || !environment)
+                            self->unavailable(L"Environment callback", result);
+                        else if (!self->create_controller(environment))
+                            self->unavailable(L"Create controller");
                     }
                     return S_OK;
-                }).Get()));
+                }).Get());
+        report_.record(L"Create environment", started);
+        return SUCCEEDED(started);
     }
 
     AnimationStatus status() const override { return status_; }
@@ -324,8 +385,9 @@ private:
         notify();
     }
 
-    void unavailable()
+    void unavailable(PCWSTR stage = L"Navigation or playback", HRESULT error = E_FAIL)
     {
+        report_.record(stage, FAILED(error) ? error : E_FAIL);
         ready_ = false;
         if (controller_)
             controller_->put_IsVisible(FALSE);
@@ -344,8 +406,10 @@ private:
                 {
                     if (auto self = weak.lock())
                     {
-                        if (FAILED(error) || !controller || !self->prepare_controller(controller, env.Get()))
-                            self->unavailable();
+                        if (FAILED(error) || !controller)
+                            self->unavailable(L"Controller callback", error);
+                        else if (!self->prepare_controller(controller, env.Get()))
+                            self->unavailable(L"Controller setup");
                     }
                     else if (controller)
                     {
@@ -512,6 +576,7 @@ private:
                         }
                         else
                         {
+                            self->report_.record(L"Playing");
                             self->ready_ = true;
                             self->apply_layout();
                             ShowWindow(self->host_, SW_SHOWNA);
@@ -555,7 +620,8 @@ private:
 
     HWND parent_;
     HWND host_ = nullptr;
-    bool com_;
+    HRESULT com_;
+    WebViewReport report_;
     bool shell_started_ = false;
     bool ready_ = false;
     bool capturing_ = false;

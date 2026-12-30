@@ -1,6 +1,7 @@
 #include "pch.h"
 #include "bmp_from_svg.h"
 #include "svg_source.h"
+#include "svg_guard.h"
 #include "webp_image.h"
 
 #include "lunasvg.h"
@@ -182,13 +183,19 @@ static bool save_bitmap(const lunasvg::Bitmap& bitmap, PCWSTR destination, bool 
     });
 }
 
+static lunasvg::Bitmap render_svg(PCWSTR source, LONG width, LONG height, lunasvg::Document* frame, bool jpeg)
+{
+    SvgGuard guard;
+    auto loaded = frame ? nullptr : load_svg(source);
+    auto doc = frame ? frame : loaded.get();
+    return doc ? doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u) : lunasvg::Bitmap();
+}
+
 bool save_image_file(PCWSTR source, PCWSTR destination, LONG width, LONG height, bool jpeg, const WebpImage* webp, lunasvg::Document* frame)
 {
     if (webp)
         return save_bitmap(webp->render(width, height, jpeg), destination, jpeg);
-    auto loaded = frame ? nullptr : load_svg(source);
-    auto doc = frame ? frame : loaded.get();
-    return doc && save_bitmap(doc->renderToBitmap(width, height, jpeg ? 0xFFFFFFFFu : 0u), destination, jpeg);
+    return save_bitmap(render_svg(source, width, height, frame, jpeg), destination, jpeg);
 }
 
 static bool copy_bitmap(HWND owner, lunasvg::Bitmap bitmap)
@@ -256,9 +263,7 @@ bool copy_image_file(HWND owner, PCWSTR source, LONG width, LONG height, const W
 {
     if (webp)
         return copy_bitmap(owner, webp->render(width, height));
-    auto loaded = frame ? nullptr : load_svg(source);
-    auto doc = frame ? frame : loaded.get();
-    return doc && copy_bitmap(owner, doc->renderToBitmap(width, height));
+    return copy_bitmap(owner, render_svg(source, width, height, frame, false));
 }
 
 bool copy_animation_frame(HWND owner, const BYTE* png, size_t size)
@@ -306,6 +311,7 @@ HBITMAP bitmap_from_image(
     const WebpImage* webp, lunasvg::Document* frame
     )
 {
+    SvgGuard guard;
     auto loaded = frame || webp || WebpImage::matches(fname) ? nullptr : load_svg(fname);
     auto doc = frame ? frame : loaded.get();
     if (!doc && !webp)

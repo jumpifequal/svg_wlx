@@ -11,10 +11,8 @@
 #include <windowsx.h>
 
 #include <algorithm>
-#include <atomic>
 #include <cmath>
 #include <initializer_list>
-#include <mutex>
 #include <new>
 #include <string>
 #include <wchar.h>
@@ -53,11 +51,14 @@ static bool settings_path(WCHAR (&path)[MAX_PATH])
 
 enum class AnimationEngine { Auto, Native, WebView2 };
 
-static std::mutex& settings_mutex()
+// A LoadLibrary plugin on XP cannot rely on compiler TLS, including
+// the guards MSVC normally emits for dynamic function-local statics.
+static CRITICAL_SECTION settings_lock;
+struct SettingsGuard
 {
-    static std::mutex mutex;
-    return mutex;
-}
+    SettingsGuard() { EnterCriticalSection(&settings_lock); }
+    ~SettingsGuard() { LeaveCriticalSection(&settings_lock); }
+};
 
 // Add the default only to existing, writable INIs. Never replace user values
 // (including empty or unknown ones), and never write during thumbnail rendering.
@@ -86,7 +87,7 @@ static AnimationEngine animation_engine(std::wstring& folder)
     WCHAR value[24] = {};
     if (settings_path(path))
     {
-        std::lock_guard<std::mutex> lock(settings_mutex());
+        SettingsGuard lock;
         ensure_animation_setting(path);
         GetPrivateProfileStringW(L"Display", L"AnimationEngine", L"auto", value, _countof(value), path);
         if (!_wcsicmp(value, L"native")) return AnimationEngine::Native;
@@ -174,15 +175,23 @@ static DisplaySettings load_display_settings()
     return result;
 }
 
-static std::atomic<DisplaySettings>& display_settings()
+static DisplaySettings current_settings;
+static bool settings_loaded = false;
+
+static DisplaySettings display_settings()
 {
-    static std::atomic<DisplaySettings> settings{load_display_settings()};
-    return settings;
+    SettingsGuard lock;
+    if (!settings_loaded)
+    {
+        current_settings = load_display_settings();
+        settings_loaded = true;
+    }
+    return current_settings;
 }
 
 static bool save_display_settings(DisplaySettings settings)
 {
-    std::lock_guard<std::mutex> lock(settings_mutex());
+    SettingsGuard lock;
 
     WCHAR path[MAX_PATH] = {};
     if (!settings_path(path))
@@ -221,7 +230,8 @@ static bool save_display_settings(DisplaySettings settings)
         }
     }
     ensure_animation_setting(path);
-    display_settings().store(settings);
+    current_settings = settings;
+    settings_loaded = true;
     return true;
 }
 
@@ -273,8 +283,11 @@ static const ViewerColors& viewer_colors(bool dark)
 
 BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
 {
+    if (reason == DLL_PROCESS_ATTACH)
+        return InitializeCriticalSectionAndSpinCount(&settings_lock, 0);
     if (reason == DLL_PROCESS_DETACH)
     {
+        DeleteCriticalSection(&settings_lock);
         if (wnd_class)
         {
             UnregisterClass(MAKEINTRESOURCE(wnd_class), hinst());
@@ -294,14 +307,12 @@ BOOL WINAPI DllMain(HINSTANCE, DWORD reason, LPVOID)
 // svg_wlx.rc) rather than relying on an undocumented system resource ID.
 static HCURSOR closed_hand_cursor()
 {
-    static HCURSOR cached = LoadCursor(hinst(), MAKEINTRESOURCE(IDC_CLOSED_HAND));
-    return cached;
+    return LoadCursor(hinst(), MAKEINTRESOURCE(IDC_CLOSED_HAND));
 }
 
 static HCURSOR open_hand_cursor()
 {
-    static HCURSOR cached = LoadCursor(hinst(), MAKEINTRESOURCE(IDC_OPEN_HAND));
-    return cached;
+    return LoadCursor(hinst(), MAKEINTRESOURCE(IDC_OPEN_HAND));
 }
 
 ////////////////////////////////////////////////////////////////////////////////
@@ -380,7 +391,7 @@ struct SvgCtxt
     POINT   last_mouse;    // last known client-space mouse position, used as
                             // the zoom anchor for +/- keyboard zooming
     bool    is_animated;
-    bool    keyboard_shortcuts;
+    HHOOK   keyboard_hook;
     AnimationEngine engine = AnimationEngine::Auto;
     DWORD last_frame = 0;
     std::shared_ptr<NativeAnimation> native;
@@ -417,8 +428,6 @@ static bool animation_visible(const SvgCtxt* ctxt)
 
 static constexpr UINT WM_SVG_TOGGLE_PLAYBACK = WM_APP + 33;
 static constexpr UINT WM_SVG_FIT = WM_APP + 34;
-static thread_local HHOOK viewer_key_hook;
-static thread_local unsigned shortcut_viewers;
 
 static bool unmodified_key()
 {
@@ -462,7 +471,7 @@ static LRESULT CALLBACK viewer_key_proc(int code, WPARAM remove, LPARAM payload)
         {
             auto viewer = viewer_for_key(msg->hwnd);
             auto* ctxt = viewer ? get_ctxt(viewer) : nullptr;
-            if (ctxt && ctxt->keyboard_shortcuts && IsWindowVisible(viewer)
+            if (ctxt && ctxt->keyboard_hook && IsWindowVisible(viewer)
                 && (key == 'F' || animation_visible(ctxt)))
             {
                 if (msg->message == WM_KEYDOWN && !(msg->lParam & (1L << 30)))
@@ -476,27 +485,14 @@ static LRESULT CALLBACK viewer_key_proc(int code, WPARAM remove, LPARAM payload)
 
 static void update_keyboard_shortcuts(SvgCtxt* ctxt, bool enabled)
 {
-    if (ctxt->keyboard_shortcuts == enabled)
-        return;
-    if (enabled)
+    // Each viewer owns its hook. The first hook that handles a shortcut
+    // consumes the message (WM_NULL), so other hooks cannot post it twice.
+    if (enabled && !ctxt->keyboard_hook)
+        ctxt->keyboard_hook = SetWindowsHookExW(WH_GETMESSAGE, viewer_key_proc, nullptr, GetCurrentThreadId());
+    else if (!enabled && ctxt->keyboard_hook)
     {
-        // Handle viewer shortcuts before Lister can apply them to its own controls.
-        if (!viewer_key_hook)
-            viewer_key_hook = SetWindowsHookExW(WH_GETMESSAGE, viewer_key_proc, nullptr, GetCurrentThreadId());
-        if (viewer_key_hook)
-        {
-            ++shortcut_viewers;
-            ctxt->keyboard_shortcuts = true;
-        }
-    }
-    else
-    {
-        ctxt->keyboard_shortcuts = false;
-        if (--shortcut_viewers == 0)
-        {
-            UnhookWindowsHookEx(viewer_key_hook);
-            viewer_key_hook = nullptr;
-        }
+        UnhookWindowsHookEx(ctxt->keyboard_hook);
+        ctxt->keyboard_hook = nullptr;
     }
 }
 
@@ -667,7 +663,7 @@ static void render_for_client(SvgCtxt* ctxt, HWND hwnd, bool force = false)
 
 static void refresh_display_settings(SvgCtxt* ctxt, HWND hwnd)
 {
-    const auto settings = display_settings().load();
+    const auto settings = display_settings();
     auto dark = use_dark_colors(settings.theme, ctxt->tc_dark);
     if (ctxt->dark != dark || ctxt->checkerboard != settings.checkerboard)
     {
@@ -834,7 +830,7 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
 {
     if (msg == WM_INITDIALOG)
     {
-        const auto settings = display_settings().load();
+        const auto settings = display_settings();
         for (auto label : THEME_LABELS)
         {
             SendDlgItemMessageW(dialog, IDC_COLOR_THEME, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(label));
@@ -866,7 +862,7 @@ static INT_PTR CALLBACK settings_dialog(HWND dialog, UINT msg, WPARAM wp, LPARAM
             auto zoom = length < _countof(text) - 1 ? parse_startup_zoom(text) : 0;
             bool follow = IsDlgButtonChecked(dialog, IDC_FOLLOW_LISTER) == BST_CHECKED;
             if (!zoom && follow)
-                zoom = display_settings().load().startup_zoom;
+                zoom = display_settings().startup_zoom;
             if (!zoom)
             {
                 MessageBoxW(dialog, L"Enter an initial zoom from 10 to 800.",
@@ -1744,7 +1740,7 @@ PLUGIN_API HWND WINAPI ListLoadW(HWND parent, PCWSTR fname, int flags)
         );
     if (hwnd)
     {
-        const auto settings = display_settings().load();
+        const auto settings = display_settings();
         ctxt->bitmap = nullptr;
         ctxt->client_cx = 0;
         ctxt->client_cy = 0;
@@ -1815,7 +1811,7 @@ PLUGIN_API int WINAPI ListLoadNextW(HWND, HWND svg_wnd, PCWSTR fname, int flags)
         return LISTPLUGIN_ERROR;
     }
 
-    const auto settings = display_settings().load();
+    const auto settings = display_settings();
     wcsncpy_s(ctxt->fname, MAX_PATH, fname, _TRUNCATE);
     open_animation(ctxt, svg_wnd);
     initial_view(ctxt, flags, settings);
@@ -1867,7 +1863,7 @@ PLUGIN_API int WINAPI ListSendCommand(HWND ListWin, int Command, int Parameter)
             {
                 ctxt->lister_scaling = scaling;
                 ctxt->tc_dark = tc_dark;
-                ctxt->dark = use_dark_colors(display_settings().load().theme, tc_dark);
+                ctxt->dark = use_dark_colors(display_settings().theme, tc_dark);
                 reset_zoom(ctxt, ListWin, scaling);
             }
             else if (tc_dark != ctxt->tc_dark)

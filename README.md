@@ -1,5 +1,5 @@
 ![svg_wlx](src/svg.svg "SVG")
-# svg_wlx 2.8
+# svg_wlx 2.8.1
 
 [![License - MIT](https://img.shields.io/badge/license-MIT-green)](https://spdx.org/licenses/MIT.html)
 [![Platform - Windows](https://img.shields.io/badge/platform-Windows-blue)](https://www.ghisler.com/index.htm)
@@ -23,10 +23,11 @@ I wrote it because I wanted something similar to
 different.
 
 
-## What's new in 2.8
+## What's new in 2.8.1
 
-- One [universal ZIP](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_280/svg_wlx-2.8-universal.zip) includes the 32-bit and 64-bit plugins. The new build removes the startup dependencies that blocked 2.7 on Windows XP. XP support remains experimental.
-- Use [`WebView2Folder`](#installed-or-portable-webview2) to select a portable WebView2 Runtime or leave it empty to detect the installed runtime.
+- One [universal ZIP](https://github.com/jumpifequal/svg_wlx/releases/download/svg_wlx_281/svg_wlx-2.8.1-universal.zip) includes both 32-bit and 64-bit plugins.
+- This build addresses a reported `ListLoadW` crash when opening SVGs on Windows XP. It removes static thread-local storage from both plugins and changes how viewer settings and keyboard shortcuts are initialized. XP support remains experimental.
+- Enable [WebView2 startup diagnostics](#diagnosing-webview2-startup) to check which stage failed or confirm that playback started.
 - Keep the `x86` and `x64` folders beside the plugin. They contain [Microsoft's WebView2 loaders](#what-does-webview2loaderdll-do). In `auto` mode, the native player takes over when WebView2 is unavailable.
 
 Features
@@ -166,6 +167,24 @@ Set `AnimationEngine=native` to skip WebView2 altogether.
 See [Microsoft's WebView2 distribution guide](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution)
 for details about Evergreen and Fixed Version runtimes.
 
+### Diagnosing WebView2 startup
+
+On Windows with WebView2 support, add `WebView2Diagnostics=1` under
+`[Display]` in `svg_wlx.ini`. Set `AnimationEngine=webview2` and reopen
+an animated sample such as `Koi_carp_2.svg`. The plugin folder must be
+writable. Read `svg_wlx.webview2.log` beside the plugin. Each architecture
+keeps only its latest stage and status code. No SVG contents or filenames
+are logged.
+
+- `LoadLibrary WebView2Loader` indicates a problem loading the matching SDK DLL.
+- `Runtime discovery` indicates that the loader could not find or use the selected runtime.
+- `Create environment` with code zero means the request was accepted. Wait for the callback.
+- `Playing` confirms that the viewer initialized playback.
+
+Static images, native mode and XP skip WebView2 and leave any previous entry
+unchanged. After testing, restore `AnimationEngine=auto` and remove the
+diagnostic key or set it to zero.
+
 ### SVG playback without WebView2
 
 In `auto` mode, the viewer tries its built-in LunaSVG/PlutoVG player if
@@ -188,14 +207,13 @@ and redraws on the CPU. High zoom and complex files can reduce the frame rate.
 The player accepts up to 32 MiB of SVG markup and limits track and path complexity.
 Thumbnails stay static. Pause playback to copy or save the current frame.
 
-**Windows XP:** Use `svg_wlx-2.8-universal.zip` for XP SP3 (32-bit),
+**Windows XP:** Use `svg_wlx-2.8.1-universal.zip` for XP SP3 (32-bit),
 XP Professional x64 SP2 and newer Windows versions. On XP the plugin skips
-WebView2. Leave `AnimationEngine=auto` for native playback. XP installation
-has not yet been verified on an XP system.
+WebView2. Leave `AnimationEngine=auto` for native playback. Please test opening a static SVG first, then an animated SVG in Lister and Quick View. This release has not been tested on XP.
 
 ### Checking playback and troubleshooting
 
-With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_280/samples)
+With `AnimationEngine=native`, open one of the [sample files](https://github.com/jumpifequal/svg_wlx/tree/svg_wlx_281/samples)
 in Lister. Use **Space** to pause and resume. While paused, **Ctrl+C** copies
 the full frame and **Save** exports PNG or JPEG.
 
@@ -298,6 +316,10 @@ python -B test_host/package_xp.py
 
 Add `--webview2` to the Lister test to require the installed runtime,
 or `--webview2 "C:\WebView2"` to test an explicit runtime directory.
+Use `--xp --without-loader` to exercise native playback without either loader.
+The package check rejects static TLS in either plugin, including compiler-generated
+local static guards. Use `package_xp.py --test-build` for a separate test ZIP.
+The XP build flag selects the target binaries. It does not emulate XP.
 
 ### Regression tests
 

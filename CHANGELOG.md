@@ -4,6 +4,18 @@ New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 
 ## [Unreleased]
 
+## [2.8.1] - 2026-12-30
+
+### Fixed
+
+* Address a reported access violation in `ListLoadW` on Windows XP SP3. Both builds now avoid static thread-local storage, use a Windows critical section for viewer settings and manage keyboard hooks per viewer. Verification on XP is still pending.
+* Retry loading the WebView2 loader on the next animated SVG if the first attempt failed.
+
+### Added
+
+* Set [`WebView2Diagnostics=1`](README.md#diagnosing-webview2-startup) under `[Display]` to record the latest WebView2 startup stage and result per architecture in `svg_wlx.webview2.log`. Diagnostics are off by default.
+* Check both packaged binaries for static TLS and test opening SVGs before thumbnails, overlapping viewers and playback without the loader.
+
 ## [2.8.0] - 2026-12-29
 
 ### Added
@@ -109,6 +121,7 @@ New entries follow [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/
 * Fixed: the rendered image blurring on Lister pane resize or DPI change; it now re-rasterizes at the new size instead of stretching the old bitmap.
 * Fixed: several issues found in an internal security review (a buffer bound in `ListGetDetectString`, a file-read size mismatch, unbounded render dimensions on extreme zoom, and a leak on two rare window-creation failure paths).
 
-[Unreleased]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_280...HEAD
+[Unreleased]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_281...HEAD
+[2.8.1]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_280...svg_wlx_281
 [2.8.0]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_270...svg_wlx_280
 [2.7.0]: https://github.com/jumpifequal/svg_wlx/compare/svg_wlx_260...svg_wlx_270

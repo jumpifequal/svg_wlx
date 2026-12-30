@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cassert>
 #include <initializer_list>
+#include <string>
 
 static BOOL CALLBACK find_tooltip(HWND window, LPARAM data)
 {
@@ -32,6 +33,19 @@ int wmain(int argc, wchar_t** argv)
     auto preview = reinterpret_cast<decltype(&ListGetPreviewBitmapW)>(GetProcAddress(dll, "ListGetPreviewBitmapW"));
     assert(load && next && command && close && preview);
     constexpr auto koi = L"samples\\Koi_carp_2.svg";
+    // Reproduce a cold ListLoadW before any thumbnail initializes the parser.
+    auto cold_parent = CreateWindowW(L"STATIC", L"", WS_POPUP, 0, 0, 640, 480,
+        nullptr, nullptr, GetModuleHandle(nullptr), nullptr);
+    assert(cold_parent);
+    auto cold = load(cold_parent, L"samples\\1801287.svg", lcp_fittowindow);
+    assert(cold);
+    auto second = load(cold_parent, L"samples\\1801287.svg", 0);
+    assert(second);
+    close(cold);
+    assert(IsWindow(second));
+    close(second);
+    DestroyWindow(cold_parent);
+    puts("Cold ListLoadW and overlapping SVG viewers passed");
     PCWSTR paths[] = { argv[2], koi, L"samples\\bouncing-circles.svgz" };
     for (auto path : paths)
     {
@@ -134,11 +148,23 @@ int wmain(int argc, wchar_t** argv)
     playback = tool(8);
     assert(IsRectEmpty(&playback));
     puts("Animated WebP sizing, pause and resume passed");
+    std::wstring log = ini;
+    log.replace(log.size() - 4, 4, L".webview2.log");
+    auto check_report = [&](PCWSTR expected) {
+        WCHAR value[128]{};
+        GetPrivateProfileStringW(L"WebView2", sizeof(void*) == 8 ? L"x64" : L"x86",
+            L"", value, _countof(value), log.c_str());
+        fprintf(stderr, "WebView2: %ls\n", value);
+        assert(wcsncmp(value, expected, wcslen(expected)) == 0);
+    };
+    assert(GetFileAttributesW(log.c_str()) == INVALID_FILE_ATTRIBUTES);
     if (argc == 6)
     {
+        assert(WritePrivateProfileStringW(L"Display", L"WebView2Diagnostics", L"1", ini));
         assert(WritePrivateProfileStringW(L"Display", L"WebView2Folder", L".\\missing-runtime", ini));
         assert(next(parent, viewer, koi, lcp_fittowindow) == LISTPLUGIN_OK);
         assert(KillTimer(viewer, 3)); // auto fell back to native
+        check_report(L"Runtime discovery");
         assert(WritePrivateProfileStringW(L"Display", L"WebView2Folder", argv[5], ini));
         assert(WritePrivateProfileStringW(L"Display", L"AnimationEngine", L"webview2", ini));
     }
@@ -158,6 +184,8 @@ int wmain(int argc, wchar_t** argv)
             break;
         MsgWaitForMultipleObjectsEx(0, nullptr, 20, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
     } while (GetTickCount64() < deadline);
+    if (argc == 6)
+        check_report(L"Playing");
     assert(!IsRectEmpty(&playback));
     if (argc == 6)
     {

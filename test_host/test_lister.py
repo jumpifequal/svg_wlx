@@ -12,8 +12,12 @@ from PIL import Image
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--xp", action="store_true", help="exercise the TargetXP binaries")
-    parser.add_argument("--webview2", nargs="?", const="", help="require WebView2, optionally from a runtime folder")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--webview2", nargs="?", const="", help="require WebView2, optionally from a runtime folder")
+    modes.add_argument("--without-loader", action="store_true", help="omit the universal build's loader DLL")
     args = parser.parse_args()
+    if args.without_loader and not args.xp:
+        parser.error("--without-loader requires --xp")
     root = Path(__file__).resolve().parents[1]
     work = root / "build/lister-tests"
     work.mkdir(parents=True, exist_ok=True)
@@ -46,7 +50,7 @@ def main():
             plugin = Path(folder) / Path(dll).name
             shutil.copyfile(root / dll, plugin)
             loader = (root / dll).parent / arch / "WebView2Loader.dll"
-            if args.xp and loader.exists():
+            if args.xp and not args.without_loader and loader.exists():
                 (plugin.parent / arch).mkdir()
                 shutil.copyfile(loader, plugin.parent / arch / loader.name)
             cmd = [work / exe, plugin, fixture, animated, plugin.with_suffix(".ini")]
